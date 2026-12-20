@@ -16,7 +16,7 @@ from .model import Finding
 
 Package = tuple[str, str, str]  # ecosystem, name, version
 API = "https://api.osv.dev/v1"
-MAX_DETAILS = 200
+MAX_DETAILS = 1500
 
 
 def parse(path: str, text: str) -> list[Package]:
@@ -49,13 +49,31 @@ def parse(path: str, text: str) -> list[Package]:
     return out
 
 
+def direct(path: str, text: str) -> set[tuple[str, str]] | None:
+    """(name, version) of packages the project asks for itself. None if the file does not say."""
+    if PurePosixPath(path).name != "package-lock.json":
+        return None
+    packages = json.loads(text).get("packages") or {}
+    if "" not in packages:
+        return None
+    out = set()
+    for key, info in packages.items():
+        if "node_modules/" in key:
+            continue  # only the project itself and its workspaces
+        for group in ("dependencies", "devDependencies", "optionalDependencies"):
+            for name in info.get(group) or {}:
+                at = packages.get(f"{key}/node_modules/{name}") or packages.get(f"node_modules/{name}") or {}
+                out.add((name, at.get("version", "")))
+    return out
+
+
 def _call(url: str, body: dict | None = None) -> dict:
     req = urllib.request.Request(url, json.dumps(body).encode() if body else None, {"Content-Type": "application/json", "User-Agent": "cerberus-scanner"})
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.load(r)
 
 
-def lookup(packages: dict[Package, str], notes: list[str]) -> list[Finding]:
+def lookup(packages: dict[Package, str], notes: list[str], own: dict[str, set[tuple[str, str]] | None] | None = None) -> list[Finding]:
     """`packages` maps each package to the file that listed it. Network errors are raised."""
     items = list(packages)
     hits: list[tuple[Package, str]] = []
@@ -91,5 +109,6 @@ def lookup(packages: dict[Package, str], notes: list[str]) -> list[Finding]:
                            f"{eco} {name} {ver} ({', '.join(sorted(names)[:3])})",
                            "Remove it and treat this machine's credentials as stolen." if malware else
                            (f"Update it. Fixed in: {', '.join(fixed[:5])}." if fixed else "No fixed version is listed; consider another package."),
-                           "CWE-506" if malware else "CWE-1395", "dependency", "high"))
+                           "CWE-506" if malware else "CWE-1395", "dependency", "high", name, ver, fixed,
+                           (own or {}).get(packages[pkg]) is None or (name, ver) in own[packages[pkg]]))
     return out

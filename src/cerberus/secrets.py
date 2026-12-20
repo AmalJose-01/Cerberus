@@ -75,7 +75,7 @@ def find(line: str, env_file: bool = False) -> list[tuple[str, str, str, str]]:
                 key = m["k"]
                 if re.search(r"(?i)public|publishable|NEXT_PUBLIC|VITE_", key) or not _random_looking(m["s"]):
                     continue
-                hits.append((f"Hardcoded credential ({key.strip()})", "high", "medium", m["s"]))
+                hits.append((f"Password or key ({key.strip()})", "high", "medium", m["s"]))
                 break
     return hits
 
@@ -106,10 +106,10 @@ def scan(path: str, text: str, env_file: bool = False) -> list[Finding]:
     for n, line in enumerate(text.splitlines(), 1):
         for name, sev, conf, secret in find(line, env_file):
             if conf == "medium" and TEST_PATH.search(path):
-                sev, conf = "low", "low"  # made-up values are normal in tests; real key formats keep their rating
+                name, sev, conf = "Password or key", "low", "low"  # made-up values are normal in tests; real key formats keep their rating
             at = line.find(secret)
             snippet = redact(line[max(0, at - 60): at + len(secret) + 20]).replace(secret, mask(secret))
-            out.append(Finding("secret", f"{name} in file", sev, path, n, snippet,
-                               "Revoke and replace this credential, then load it from an environment variable or secret manager.",
+            out.append(Finding("secret", f"{name} written in {'test code' if TEST_PATH.search(path) else 'the code'}", sev, path, n, snippet,
+                               "If it is real, replace it with a new one where you got it, and keep the new one in a .env file that git ignores.",
                                "CWE-798", confidence=conf))
     return out

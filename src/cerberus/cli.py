@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -28,6 +29,9 @@ def parser() -> argparse.ArgumentParser:
 
     out = argparse.ArgumentParser(add_help=False)
     out.add_argument("--format", choices=["text", *report.FORMATS], default="text")
+    look = out.add_mutually_exclusive_group()
+    look.add_argument("--step", action="store_true", help="show one problem at a time")
+    look.add_argument("--details", action="store_true", help="show every raw finding instead of the table")
     out.add_argument("-o", "--output", type=Path, help="write the report to this file")
     out.add_argument("--fail-on", choices=[*SEVERITIES, "never"], default="high", help="exit with code 1 at this severity or above (default: high)")
 
@@ -54,11 +58,18 @@ def parser() -> argparse.ArgumentParser:
 
 
 def _finish(res: Result, a: argparse.Namespace, log: audit.Audit) -> int:
+    color = a.output is None and sys.stdout.isatty() and "NO_COLOR" not in os.environ
+    stepping = a.step and a.format == "text" and a.output is None and sys.stdin.isatty()
     if a.format == "text":
-        text = report.terminal(res, a.output is None and sys.stdout.isatty() and "NO_COLOR" not in os.environ)
+        text = report.details(res, color) if a.details else report.terminal(res, color, shutil.get_terminal_size((120, 24)).columns)
     else:
         text = report.FORMATS[a.format](res)
-    if a.output:
+    if stepping:
+        try:
+            report.step(res, color)
+        except (EOFError, KeyboardInterrupt):
+            print()
+    elif a.output:
         a.output.write_text(text, encoding="utf-8")
         print(f"Cerberus: {report.counts(res)}. Report: {a.output}", file=sys.stderr)
         for e in res.errors:

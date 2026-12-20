@@ -57,7 +57,7 @@ def walk(root: Path, exclude: list[str], skipped: list[str]) -> Iterator[tuple[s
                 continue
             try:
                 if full.stat().st_size > MAX_BYTES:
-                    if not name.endswith((".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf", ".mp4", ".zip", ".woff2", ".ico")):
+                    if not name.endswith((".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf", ".mp4", ".zip", ".woff2", ".ico", ".svg")):
                         skipped.append(f"{rel}: larger than {MAX_BYTES // 1_000_000} MB")
                     continue
                 data = full.read_bytes()

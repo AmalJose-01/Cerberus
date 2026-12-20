@@ -193,7 +193,9 @@ def scan(path: str, text: str) -> list[Finding]:
     if ".github/workflows/" in low or name in {"action.yml", "action.yaml"}:
         out += _workflow(path, text)
     elif name.endswith((".yml", ".yaml")):
-        out += _apply(COMPOSE, path, text)
+        found = _apply(COMPOSE, path, text)
+        # In a CI file this is a throwaway database on the build machine.
+        out += [f for f in found if f.rule != "database-exposed" or "runs-on:" not in text]
     if name.endswith(".tf"):
         out += _apply(TERRAFORM, path, text)
         for m in re.finditer(r"(?s)(?:ingress\s*\{[^}]*?|type\s*=\s*\"ingress\"[^}]*?)\"0\.0\.0\.0/0\"", text):

@@ -17,7 +17,7 @@ RULES = [(e, r, t, s, c, re.compile(p), f, w) for e, r, t, s, c, p, f, w in [
     (JS, "sql-injection", "SQL query built by joining strings", "high", "medium",
      r"(?i)(?:\.(?:query|execute|raw|\$queryRawUnsafe|\$executeRawUnsafe)\s*\(\s*)`\s*(?:select|insert|update|delete)\b[^`]*\$\{"
      r"|\.(?:query|execute|raw)\s*\(\s*[\"']\s*(?:select|insert|update|delete)\b[^\"']*[\"']\s*\+",
-     "Use placeholders and pass the values separately.", "CWE-89"),
+     "Put ? or $1 in the query and pass the values separately.", "CWE-89"),
     (JS, "command-injection", "Shell command built from variables", "high", "medium",
      r"(?:\b(?:child_process|cp)\.|(?<![.\w]))exec(?:Sync)?\s*\(\s*(?:`[^`]*\$\{|[\"'][^\"']*[\"']\s*\+|" + REQ + ")",
      "Use execFile or spawn with a list of arguments.", "CWE-78"),

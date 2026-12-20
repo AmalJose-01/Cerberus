@@ -1,9 +1,11 @@
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 
-from cerberus import cli, code, config, deps, patterns, pycode, report, secrets
+from cerberus import cli, code, config, deps, patterns, pycode, report, secrets, simple
+from cerberus.model import Finding, Result
 
 # Built in pieces so that this repository does not itself contain anything key-shaped.
 AWS = "AKIA" + "Z7QK4M2XW9PLR3TB"
@@ -229,3 +231,63 @@ def test_osv_lookup(monkeypatch):
     monkeypatch.setattr(deps, "_call", fake)
     found = deps.lookup({("PyPI", "flask", "2.0.1"): "requirements.txt"}, [])
     assert len(found) == 1 and found[0].severity == "high" and "2.2.5" in found[0].fix
+
+
+def dep(package, severity="high", version="1.2.0", fixed=("1.2.5",), direct=True, path="client/package-lock.json"):
+    return Finding("vulnerable-dependency", f"{package} {version}: Bad thing", severity, path, 1, "x", "y", head="dependency", confidence="high",
+                   package=package, package_version=version, fixed_in=list(fixed), direct=direct)
+
+
+def test_packages_are_grouped_into_one_task():
+    found = [dep("axios", fixed=("0.9.0", "1.3.0")), dep("axios", "critical", fixed=("1.10.0", "2.0.0-beta.1")), dep("deep-a", direct=False), dep("deep-b", direct=False)]
+    direct, indirect = simple.items(Result("x", found))
+    assert direct.severity == "critical" and "2 known" in direct.why
+    assert direct.command == "cd client && npm install axios@1.10.0"
+    assert "deep-a, deep-b" in indirect.why and indirect.command == "cd client && npm audit fix"
+
+
+def test_no_fix_and_major_update():
+    assert "No fixed version" in simple.items(Result("x", [dep("xlsx", fixed=())]))[0].fix
+    assert "big version change" in simple.items(Result("x", [dep("a", fixed=("2.0.0",))]))[0].fix
+
+
+@pytest.mark.parametrize("bad", [dep("a; rm -rf ~"), dep("--global"), dep("a", fixed=("2.0.0;id",))])
+def test_hostile_names_never_reach_a_command(bad):
+    assert simple.items(Result("x", [bad]))[0].command == ""
+
+
+def test_hostile_folder_is_quoted():
+    assert simple.items(Result("x", [dep("a", path="x; id/package-lock.json")]))[0].command.startswith("cd 'x; id' && ")
+
+
+def test_table_is_aligned_and_most_urgent_first(project):
+    root = project({"a.py": "eval(x)\neval(input())\n", "b.py": "eval(y)\n", "a/" + "long" * 30 + ".py": "eval(z)\n"})
+    res = code.run(root, [])
+    for width in (40, 80, 120, 400):
+        text = report.terminal(res, False, width)
+        lines = [x for x in text.splitlines() if x and x[0] in "┌├│└"]
+        assert len({len(x) for x in lines}) == 1 and len(lines[0]) == max(80, min(width, 160))
+    assert "2 things to fix: 1 fix first, 1 fix soon." in text
+    assert text.index("CRITICAL") < text.index("MEDIUM") and "a.py:1" in text
+
+
+def test_markdown_cells_cannot_break_the_table(project):
+    out = report.markdown(Result("x", [Finding("ai-review", "a | b\n<img>", "high", "a|b.py", 1, "e", "f | g")]))
+    row = next(x for x in out.splitlines() if x.startswith("| 1 "))
+    assert row.replace("\\|", "").count("|") == 6 and "<img>" not in row.replace("\\<", "")
+
+
+def test_every_rule_has_a_plain_explanation():
+    src = "".join(p.read_text() for p in Path(simple.__file__).parent.glob("*.py") if p.name != "simple.py")
+    assert [r for r in simple.WHY if f'"{r}"' not in src] == []
+
+
+def test_test_code_and_ci_database_are_not_urgent(project):
+    root = project({"test/a.test.js": "db.query(`SELECT * FROM u WHERE id = ${id}`)", "ci.yml": "runs-on: x\n  - 3306:3306\n", "compose.yml": "  - 3306:3306\n"})
+    assert [(f.path, f.severity) for f in code.run(root, []).findings] == [("compose.yml", "medium"), ("test/a.test.js", "low")]
+
+
+def test_direct_packages():
+    lock = json.dumps({"packages": {"": {"dependencies": {"a": "1"}, "devDependencies": {"b": "1"}}, "node_modules/a": {"version": "1.0.0", "dependencies": {"c": "1"}},
+                                    "node_modules/b": {"version": "2.0.0"}, "node_modules/a/node_modules/b": {"version": "1.0.0"}}})
+    assert deps.direct("package-lock.json", lock) == {("a", "1.0.0"), ("b", "2.0.0")} and deps.direct("yarn.lock", "") is None

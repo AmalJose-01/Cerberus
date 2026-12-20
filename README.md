@@ -25,6 +25,8 @@ pip install .            # or: pip install '.[ai]' for the AI head
 cerberus scan ~/code/my-app                     # offline
 cerberus scan ~/code/my-app --online            # also look up dependencies at osv.dev
 cerberus scan ~/code/my-app --history           # also look for secrets in old commits
+cerberus scan ~/code/my-app --step              # show one problem at a time
+cerberus scan ~/code/my-app --details           # every raw finding
 cerberus scan . --format sarif -o cerberus.sarif   # also: json, md
 
 cerberus site http://localhost:3000             # look only
@@ -37,6 +39,9 @@ cerberus scan . --ai                            # uses paid Claude API tokens
 
 For a site that is not on your computer, prove that you control it. `cerberus proof https://example.com` shows a small
 text file to publish there.
+
+The report is a table, most urgent first. Each row says what the problem is, where it is, how to fix it, and whether it
+may be a false alarm. Commands to copy are listed below the table. Related findings are grouped, so ten problems in one package are one task.
 
 Exit codes: `0` clean, `1` findings at or above `--fail-on` (default `high`), `2` could not run, `3` nothing at that
 level, but the scan was incomplete. Cerberus never reports an unfinished scan as clean.

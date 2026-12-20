@@ -17,6 +17,7 @@ def run(root: Path, exclude: list[str], online: bool = False, history: bool = Fa
     base = root.parent if root.is_file() else root
     packages: dict[deps.Package, str] = {}
     texts: dict[str, list[str]] = {}
+    own: dict[str, set[tuple[str, str]] | None] = {}
     skipped: list[str] = []
     for path, text in files.walk(root, exclude, skipped):
         res.files_scanned += 1
@@ -37,8 +38,13 @@ def run(root: Path, exclude: list[str], online: bool = False, history: bool = Fa
         try:
             for pkg in deps.parse(path, text):
                 packages.setdefault(pkg, path)
+            own[path] = deps.direct(path, text)
         except (ValueError, AttributeError, TypeError, KeyError) as e:
             res.errors.append(f"{path}: dependencies could not be read ({type(e).__name__})")
+        if secrets.TEST_PATH.search(path):
+            for f in found:
+                if f.head == "code" and f.rule != "secret":  # test code is not deployed
+                    f.severity, f.confidence = "low", "low"
         if found:
             texts[path] = text.splitlines()
         res.findings += found
@@ -66,7 +72,7 @@ def run(root: Path, exclude: list[str], online: bool = False, history: bool = Fa
 
     if online:
         try:
-            res.findings += deps.lookup(packages, res.notes)
+            res.findings += deps.lookup(packages, res.notes, own)
             res.notes.append(f"Checked {len(packages)} dependencies against osv.dev")
         except (OSError, ValueError, KeyError, urllib.error.URLError) as e:
             res.errors.append(f"Dependency lookup failed: {e}")

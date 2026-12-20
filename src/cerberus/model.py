@@ -28,6 +28,10 @@ class Finding:
     cwe: str = ""
     head: str = "code"
     confidence: str = "medium"
+    package: str = ""  # these four are set only for dependency findings
+    package_version: str = ""
+    fixed_in: list[str] = field(default_factory=list)
+    direct: bool = True
 
     def __post_init__(self) -> None:
         if self.severity not in SEVERITIES:
@@ -36,6 +40,8 @@ class Finding:
         self.evidence = clean(self.evidence)
         self.title = clean(self.title, 200)
         self.fix = clean(self.fix, 1000)
+        self.package, self.package_version = clean(self.package), clean(self.package_version)
+        self.fixed_in = [clean(v) for v in self.fixed_in]
 
     @property
     def rank(self) -> int:

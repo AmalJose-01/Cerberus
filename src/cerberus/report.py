@@ -3,17 +3,15 @@
 from __future__ import annotations
 
 import json
+import textwrap
 from collections import Counter
 from urllib.parse import quote
 
-from . import __version__
+from . import __version__, simple
 from .model import SEVERITIES, Result
+from .simple import where
 
 COLOR = {"critical": "\033[97;41m", "high": "\033[91m", "medium": "\033[93m", "low": "\033[94m", "info": "\033[90m"}
-
-
-def where(f) -> str:
-    return f"{f.path}:{f.line}" if f.line else f.path
 
 
 def counts(r: Result) -> str:
@@ -21,16 +19,133 @@ def counts(r: Result) -> str:
     return ", ".join(f"{c[s]} {s}" for s in reversed(SEVERITIES) if c[s]) or "no findings"
 
 
-def terminal(r: Result, color: bool) -> str:
+def details(r: Result, color: bool) -> str:
+    """Every raw finding."""
     out = []
     for f in r.findings:
         sev = f.severity.upper()
         out.append(f"{COLOR[f.severity]} {sev} \033[0m {f.title}" if color else f"[{sev}] {f.title}")
-        out.append(f"    {where(f)}  ({f.rule}, {f.confidence} confidence)")
-        out += [f"    > {f.evidence}", f"    Fix: {f.fix}", ""]
-    out.append(f"Cerberus: {counts(r)}. {r.files_scanned} files or pages scanned" + (f", {r.suppressed} suppressed." if r.suppressed else "."))
-    out += [f"  Note: {n}" for n in r.notes] + [f"  INCOMPLETE: {e}" for e in r.errors]
-    return "\n".join(out)
+        out += [f"    {where(f)}  ({f.rule}, {f.confidence} confidence)", f"    > {f.evidence}", f"    Fix: {f.fix}", ""]
+    return "\n".join([*out, *_footer(r)])
+
+
+def _footer(r: Result) -> list[str]:
+    out = [f"Checked {r.files_scanned} files or pages." + (f" {r.suppressed} findings were hidden by ignore comments." if r.suppressed else "")]
+    return out + [f"  Note: {n}" for n in r.notes] + [f"  INCOMPLETE: {e}" for e in r.errors]
+
+
+def _places(i: simple.Item) -> str:
+    return ", ".join(i.places[:4]) + (f" and {len(i.places) - 4} more" if len(i.places) > 4 else "")
+
+
+def one(n: int, i: simple.Item, color: bool) -> str:
+    def wrap(label: str, text: str) -> str:
+        return textwrap.fill(text, 100, initial_indent=f"   {label:<13}", subsequent_indent=" " * 16, break_long_words=False, break_on_hyphens=False)
+
+    title = f"{n}. {i.title}"
+    out = [f"\033[1m{title}\033[0m {COLOR[i.severity]} {i.severity.upper()} \033[0m" if color else f"{title} [{i.severity.upper()}]", wrap("Where:", _places(i))]
+    if i.why:
+        out.append(wrap("What it is:", i.why))
+    if i.findings[0].head in {"code", "config", "ai", "live"} and i.severity != "info":
+        out.append(f"   {'Found:':<13}{i.findings[0].evidence[:120]}")
+    out.append(wrap("What to do:", i.fix))
+    if i.command:
+        out.append(f"   {'Run:':<13}{i.command}")
+    if i.confidence != "high":
+        out.append(f"   {'Is it real?':<13}{simple.SURE[i.confidence]}")
+    return "\n".join(out) + "\n"
+
+
+def summary(r: Result) -> list[str]:
+    parts = simple.sections(r)
+    todo = [(name, len(part)) for name, part in parts if name != "GOOD TO KNOW"]
+    if not todo:
+        return ["No problems found." if not r.errors else "No problems found, but the scan is incomplete (see the end)."]
+    total = sum(n for _, n in todo)
+    return [f"{total} thing{'s' if total > 1 else ''} to fix: " + ", ".join(f"{n} {name.lower()}" for name, n in todo) + "."]
+
+
+HEADS = ["#", "How serious", "Problem", "Where", "How to fix"]
+DOUBT = {"high": "", "medium": " Probably real, but check it.", "low": " May be a false alarm."}
+
+
+def _rows(r: Result) -> list[tuple[simple.Item, list[str]]]:
+    return [(i, [str(n), i.severity.upper(), f"{i.title}\n{i.why}{DOUBT[i.confidence]}".strip(), "\n".join(i.places[:3]) + (f"\nand {len(i.places) - 3} more" if len(i.places) > 3 else ""), i.fix])
+            for _, part in simple.sections(r) for n, i in part]
+
+
+def _wrap(cell: str, width: int) -> list[str]:
+    out: list[str] = []
+    for line in cell.split("\n"):
+        if "/" in line and " " not in line:  # break a path after a folder, not in the middle of a name
+            now = ""
+            for part in line.replace("/", "/\0").split("\0"):
+                if now and len(now) + len(part) > width:
+                    out.append(now)
+                    now = ""
+                now += part
+                while len(now) > width:
+                    out.append(now[:width])
+                    now = now[width:]
+            out.append(now)
+        else:
+            out += textwrap.wrap(line, width, break_on_hyphens=False) or [""]
+    return out
+
+
+def table(r: Result, color: bool, width: int) -> str:
+    rows = _rows(r)
+    width = max(80, min(width, 160))
+    room = width - 16 - 3 - 11  # borders and the two fixed columns
+    sizes = [3, 11, room * 40 // 100, room * 25 // 100]
+    sizes.append(room - sizes[2] - sizes[3])
+
+    def rule(left: str, mid: str, right: str) -> str:
+        return left + mid.join("─" * (n + 2) for n in sizes) + right
+
+    def row(cells: list[str], paint: str = "") -> list[str]:
+        wrapped = [_wrap(c, n) for c, n in zip(cells, sizes, strict=True)]
+        title = len(_wrap(cells[2].split("\n")[0], sizes[2]))
+        out = []
+        for k in range(max(map(len, wrapped))):
+            parts = [(w[k] if k < len(w) else "").ljust(n) for w, n in zip(wrapped, sizes, strict=True)]
+            if color and paint and k == 0:
+                parts[1] = f"{paint}{parts[1]}\033[0m"
+            if color and k < title:
+                parts[2] = f"\033[1m{parts[2]}\033[0m"
+            out.append("│ " + " │ ".join(parts) + " │")
+        return out
+
+    out = [rule("┌", "┬", "┐"), *row(HEADS)]
+    for i, cells in rows:
+        out += [rule("├", "┼", "┤"), *row(cells, COLOR[i.severity])]
+    return "\n".join([*out, rule("└", "┴", "┘")])
+
+
+def _commands(r: Result) -> list[tuple[int, str]]:
+    return [(n, i.command) for _, part in simple.sections(r) for n, i in part if i.command]
+
+
+def terminal(r: Result, color: bool, width: int = 120) -> str:
+    """One table, most urgent first, then the commands to copy."""
+    out = ["", *summary(r), ""]
+    if r.findings:
+        out += [table(r, color, width), ""]
+    if commands := _commands(r):
+        out += ["Commands to copy (run them from your project folder):", "", *[f"  {n:>2}.  {c}" for n, c in commands], ""]
+    return "\n".join(out + _footer(r))
+
+
+def step(r: Result, color: bool) -> None:
+    """Show one item at a time."""
+    print("\n" + "\n".join(summary(r)) + "\n")
+    todo = [(name, n, i) for name, part in simple.sections(r) for n, i in part]
+    for at, (name, n, i) in enumerate(todo):
+        print(f"--- {name} ({n} of {len(todo)}) ---\n\n" + one(n, i, color))
+        if at + 1 < len(todo) and input("Press Enter for the next one, or q to stop: ").strip().lower() == "q":
+            break
+        print()
+    print("\n".join(_footer(r)))
 
 
 def as_json(r: Result) -> str:
@@ -63,12 +178,17 @@ def markdown(r: Result) -> str:
     def text(s: str) -> str:
         return "".join("\\" + c if c in "\\`*_[]<>|#!" else c for c in s)
 
-    out = ["# Cerberus report", "", f"Target: {code(r.target)}", "", f"**{counts(r)}**", ""]
+    out = ["# Cerberus report", "", f"Target: {code(r.target)}", "", *[f"**{x}**" for x in summary(r)], ""]
     if r.errors:
         out += ["> This scan is incomplete:", *[f"> - {text(e)}" for e in r.errors], ""]
-    for f in r.findings:
-        out += [f"## {f.severity.upper()}: {text(f.title)}", "", f"- Where: {code(where(f))}", f"- Rule: {code(f.rule)} {f.cwe}", f"- Confidence: {f.confidence}",
-                f"- Evidence: {code(f.evidence)}", f"- Fix: {text(f.fix)}", ""]
+    if r.findings:
+        out += ["| " + " | ".join(HEADS) + " |", "|" + "---|" * len(HEADS)]
+        for i, (n, severity, _, _, fix) in _rows(r):
+            spots = "<br>".join(code(p.replace("|", "/")) for p in i.places)
+            out.append(f"| {n} | {severity} | **{text(i.title)}**<br>{text(i.why)}{DOUBT[i.confidence]} | {spots} | {text(fix)} |")
+        out.append("")
+    if commands := _commands(r):
+        out += ["## Commands to copy", "", "Run these from your project folder.", "", *[f"{n}. {code(c)}" for n, c in commands], ""]
     return "\n".join(out + [f"- {text(n)}" for n in r.notes]) + "\n"
 
 

@@ -1,0 +1,186 @@
+"""Turn raw findings into a short list of things to do, in plain words."""
+
+from __future__ import annotations
+
+import re
+import shlex
+from dataclasses import dataclass, field
+from pathlib import PurePosixPath
+
+from .model import Finding, Result
+
+SECTIONS = [("FIX FIRST", {"critical", "high"}), ("FIX SOON", {"medium"}), ("WHEN YOU HAVE TIME", {"low"}), ("GOOD TO KNOW", {"info"})]
+SURE = {"high": "Yes, very likely real", "medium": "Probably real, but check it", "low": "Not sure, this may be a false alarm"}
+
+WHY = {
+    "secret": "Anyone who can see this code can copy the password or key and use it.",
+    "secret-in-history": "The key was deleted, but anyone with the repository can still find it in old commits.",
+    "secret-in-browser": "Every visitor to the site can read this key.",
+    "sql-injection": "An attacker could type database commands into your app to read, change or delete data.",
+    "sql-error": "An attacker could probably read or change your database through this page.",
+    "nosql-injection": "An attacker could send a special value to skip checks, such as logging in without a password.",
+    "command-injection": "An attacker could run their own commands on your server.",
+    "code-injection": "An attacker could make your app run their own code.",
+    "template-injection": "An attacker could make your server run their own code through the page template.",
+    "file-inclusion": "An attacker could make your server load and run a file they choose.",
+    "unsafe-deserialization": "Specially made data could run an attacker's code when it is loaded.",
+    "unsafe-yaml": "A specially made YAML file could run an attacker's code.",
+    "ssrf": "An attacker could use your server to reach private systems behind it.",
+    "path-traversal": "An attacker could reach files they should not, such as your settings.",
+    "open-redirect": "A link to your site could send people to a fake login page.",
+    "xss": "If the text comes from a user, they could run a script in other people's browsers.",
+    "reflected-xss": "A link to your site could run an attacker's script in a visitor's browser.",
+    "mass-assignment": "A user could change fields they should not, such as making themselves an admin.",
+    "jwt-unverified": "An attacker could make a fake login token and act as any user.",
+    "weak-random": "An attacker may be able to guess this value.",
+    "weak-password-hash": "If the database leaks, these passwords can be cracked quickly.",
+    "tls-off": "Someone on the network could read or change this traffic.",
+    "bad-certificate": "Visitors will see a warning, and cannot be sure the site is yours.",
+    "no-https": "Someone on the network could read passwords and change pages.",
+    "cors-any": "Another website could read data from yours while your user is logged in.",
+    "debug-on": "Debug mode shows internal details, and can let an attacker run code.",
+    "cookie-flags": "The login cookie is easier to steal.",
+    "token-storage": "If a bad script ever gets into your page, it can copy the login token.",
+    "electron-unsafe": "A bad script in the window could take over the computer.",
+    "exposed-file": "Anyone on the internet can open this file.",
+    "source-map": "Anyone can read your original source code.",
+    "directory-listing": "Anyone can browse the files in this folder.",
+    "ci-script-injection": "A stranger could run commands in your GitHub workflow by writing a special title or comment.",
+    "ci-untrusted-checkout": "A stranger's pull request could steal your repository's secrets.",
+    "ci-unpinned-action": "If the action's owner is hacked, the attacker's code runs in your workflow and can read its secrets.",
+    "ci-write-all": "If one step is hacked, the attacker can change your whole repository.",
+    "pipe-to-shell": "If that website is hacked, its script runs on your machine.",
+    "docker-root": "If the app is hacked, the attacker has full control inside the container.",
+    "docker-socket": "If the app is hacked, the attacker can take over the whole server.",
+    "container-privileged": "If the app is hacked, the attacker can take over the whole server.",
+    "database-exposed": "Other computers may be able to connect to your database.",
+    "public-database": "Anyone on the internet can try to log in to your database.",
+    "public-bucket": "Anyone on the internet can open the files in this storage.",
+    "open-firewall": "Anyone on the internet can try to connect to this service.",
+    "open-database": "Anyone can read or change this data without logging in.",
+    "rls-missing": "Anyone with your app's public key may be able to read every row.",
+    "iam-wildcard": "If this account is hacked, the attacker can do everything.",
+    "install-script": "This runs by itself when someone installs the project.",
+    "loose-dependency": "A new, possibly harmful version could be installed without you noticing.",
+    "git-dependency": "The code at that address could change without you noticing.",
+    "mcp-unpinned": "A new, possibly harmful version could run on your computer without you noticing.",
+    "mcp-plain-http": "Someone on the network could read or change what your AI agent sees.",
+    "agent-override": "Someone may be trying to take control of AI tools that read this project.",
+    "agent-hide": "Someone may be trying to make AI tools act without you knowing.",
+    "agent-exfiltration": "An AI tool that follows this could send your passwords to someone else.",
+    "agent-no-approval": "A mistake or a trick could make the AI agent run a harmful command.",
+    "hidden-text": "The code may do something different from what you see on screen.",
+    "malicious-package": "This package is known to be harmful. It may already have stolen passwords from this computer.",
+}
+
+
+@dataclass
+class Item:
+    severity: str
+    title: str
+    why: str
+    fix: str
+    confidence: str
+    findings: list[Finding] = field(default_factory=list)
+    command: str = ""
+    places: list[str] = field(default_factory=list)
+
+
+def where(f: Finding) -> str:
+    return f"{f.path}:{f.line}" if f.line and f.head != "dependency" else f.path
+
+
+def _version(v: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in re.findall(r"\d+", re.split(r"[-+]", v)[0]))
+
+
+def _target(found: list[Finding]) -> tuple[str, bool]:
+    """The lowest version that fixes every problem which has a fix, and whether all have one."""
+    best, complete = "", True
+    for f in found:
+        now = _version(f.package_version)
+        newer = [v for v in f.fixed_in if _version(v) > now]
+        stable = [v for v in newer if not re.search(r"-|\d[a-z]", v)] or newer
+        if not stable:
+            complete = False
+            continue
+        first = min(stable, key=_version)
+        if not best or _version(first) > _version(best):
+            best = first
+    return best, complete
+
+
+def _command(path: str, package: str = "", version: str = "") -> str:
+    """A command to copy. Names come from the scanned project, so anything unusual gets no command."""
+    p = PurePosixPath(path)
+    if not re.fullmatch(r"(?:@?[\w.-]+(?:/[\w.-]+)?)?", package) or package.startswith("-") or not re.fullmatch(r"[\w.+-]*", version):
+        return ""
+    folder = f"cd {shlex.quote(str(p.parent))} && " if str(p.parent) != "." else ""
+    if p.name == "package-lock.json":
+        return folder + (f"npm install {package}@{version}" if package else "npm audit fix")
+    if p.name == "yarn.lock" and package:
+        return folder + f"yarn upgrade {package}@{version}"
+    if p.name == "pnpm-lock.yaml":
+        return folder + (f"pnpm update {package}@{version}" if package else "pnpm audit --fix")
+    return ""
+
+
+def _problems(n: int) -> str:
+    return "1 known security problem" if n == 1 else f"{n} known security problems"
+
+
+def _dependency(found: list[Finding]) -> Item:
+    f = max(found, key=lambda x: x.rank)
+    version, complete = _target(found)
+    title = f"Old package: {f.package} {f.package_version}"
+    why = f"It has {_problems(len(found))} that attackers can look up."
+    if not version:
+        return Item(f.severity, title, why, "No fixed version is listed. Look for another package, or the maker's advice.", "high", found)
+    fix = f"Update to {version} or newer."
+    if _version(version)[:1] != _version(f.package_version)[:1]:
+        fix += " This is a big version change, so test your app afterwards."
+    if not complete:
+        fix += " Some of the problems have no fix yet."
+    return Item(f.severity, title, why, fix, "high", found, _command(f.path, f.package, version))
+
+
+def _indirect(path: str, found: list[Finding]) -> Item:
+    found = sorted(found, key=lambda x: -x.rank)
+    names = list(dict.fromkeys(f.package for f in found))
+    shown = ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8 else "")
+    many = len(names) != 1
+    return Item(found[0].severity, f"{len(names)} old background package{'s' if many else ''}",
+                f"Your other packages brought {'these' if many else 'this'} in: {shown}. Together: {_problems(len(found))}.",
+                "Run the fix command, then test your app. Also remove packages you do not use.", "high", found, _command(path), [path])
+
+
+def items(r: Result) -> list[Item]:
+    packages: dict[tuple, list[Finding]] = {}
+    indirect: dict[str, list[Finding]] = {}
+    groups: dict[tuple, list[Finding]] = {}
+    hidden: list[Finding] = []
+    for f in r.findings:
+        if f.rule == "vulnerable-dependency" and f.package:
+            if f.direct:
+                packages.setdefault((f.path, f.package, f.package_version), []).append(f)
+            else:
+                indirect.setdefault(f.path, []).append(f)
+        elif f.rule == "secret" and f.severity == "info":
+            hidden.append(f)
+        else:
+            groups.setdefault((f.rule, f.title, f.severity, f.fix, f.confidence), []).append(f)
+    out = [Item(g[0].severity, g[0].title, WHY.get(g[0].rule, ""), g[0].fix, g[0].confidence, g) for g in groups.values()]
+    out += [_dependency(g) for g in packages.values()] + [_indirect(p, g) for p, g in indirect.items()]
+    if hidden:
+        paths = list(dict.fromkeys(f.path for f in hidden))
+        out.append(Item("info", f"{len(hidden)} secrets are in files that git ignores", "This is the right place for them. They are not uploaded with your code.",
+                        "Nothing to do. Never share these files.", "high", hidden, places=paths))
+    for i in out:
+        i.places = i.places or list(dict.fromkeys(where(f) for f in i.findings))
+    rank = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
+    return sorted(out, key=lambda i: (rank[i.severity], i.findings[0].rule == "vulnerable-dependency", {"high": 0, "medium": 1, "low": 2}[i.confidence]))
+
+
+def sections(r: Result) -> list[tuple[str, list[tuple[int, Item]]]]:
+    numbered = list(enumerate(items(r), 1))
+    return [(name, part) for name, levels in SECTIONS if (part := [(n, i) for n, i in numbered if i.severity in levels])]

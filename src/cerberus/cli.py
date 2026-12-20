@@ -1,0 +1,116 @@
+"""Command line."""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import os
+import sys
+from pathlib import Path
+
+from . import __version__, ai, audit, code, live, report, scope
+from .model import SEVERITIES, Result
+
+
+def _positive(kind):
+    def parse(value: str):
+        number = kind(value)
+        if not 0 < number < 10**9:
+            raise argparse.ArgumentTypeError("must be greater than zero")
+        return number
+    return parse
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="cerberus", description="Find security problems in your own code and websites.")
+    p.add_argument("--version", action="version", version=__version__)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    out = argparse.ArgumentParser(add_help=False)
+    out.add_argument("--format", choices=["text", *report.FORMATS], default="text")
+    out.add_argument("-o", "--output", type=Path, help="write the report to this file")
+    out.add_argument("--fail-on", choices=[*SEVERITIES, "never"], default="high", help="exit with code 1 at this severity or above (default: high)")
+
+    s = sub.add_parser("scan", parents=[out], help="scan a project folder")
+    s.add_argument("path", type=Path)
+    s.add_argument("--exclude", action="append", default=[], metavar="GLOB", help="skip matching paths; may be repeated")
+    s.add_argument("--online", action="store_true", help="look up dependencies at osv.dev (sends package names and versions)")
+    s.add_argument("--history", action="store_true", help="also look for secrets in old git commits")
+    s.add_argument("--ai", action="store_true", help="let Claude review the code (sends source code, without secrets, to the Claude API)")
+    s.add_argument("--ai-preview", action="store_true", help="show which files --ai could send, and stop")
+    s.add_argument("--model", default=ai.MODEL, help="Claude model for --ai (default: %(default)s)")
+    s.add_argument("--max-tokens", type=_positive(int), default=2_000_000, help="stop the AI review after about this many tokens (default: %(default)s)")
+
+    w = sub.add_parser("site", parents=[out], help="check a running website that you control")
+    w.add_argument("url")
+    w.add_argument("--active", action="store_true", help="also send harmless test values to GET parameters")
+    w.add_argument("--allow-private", action="store_true", help="allow addresses on a private network")
+    w.add_argument("--max-pages", type=_positive(int), default=25)
+    w.add_argument("--rate", type=_positive(float), default=5, help="requests per second (default: 5)")
+
+    sub.add_parser("proof", help="show the ownership file for a website").add_argument("url")
+    sub.add_parser("audit", help="check that an audit log was not changed").add_argument("log", type=Path)
+    return p
+
+
+def _finish(res: Result, a: argparse.Namespace, log: audit.Audit) -> int:
+    if a.format == "text":
+        text = report.terminal(res, a.output is None and sys.stdout.isatty() and "NO_COLOR" not in os.environ)
+    else:
+        text = report.FORMATS[a.format](res)
+    if a.output:
+        a.output.write_text(text, encoding="utf-8")
+        print(f"Cerberus: {report.counts(res)}. Report: {a.output}", file=sys.stderr)
+        for e in res.errors:
+            print(f"  INCOMPLETE: {e}", file=sys.stderr)
+    else:
+        print(text)
+    log.log("run.end", findings=len(res.findings), errors=len(res.errors))
+    print(f"Audit log: {log.path}", file=sys.stderr)
+    if a.fail_on != "never" and any(f.rank >= SEVERITIES.index(a.fail_on) for f in res.findings):
+        return 1
+    return 3 if res.errors else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Exit codes: 0 clean, 1 findings, 2 could not run, 3 nothing serious found but the scan is incomplete."""
+    a = parser().parse_args(argv)
+    try:
+        if a.cmd == "proof":
+            print(f"Create {scope.base(scope.origin(a.url))}{scope.PROOF_PATH} containing exactly:\n\n{scope.proof(a.url)}")
+            return 0
+        if a.cmd == "audit":
+            good, message = audit.verify(a.log)
+            print(message)
+            return 0 if good else 1
+        if a.cmd == "site":
+            log = audit.Audit()
+            log.log("run.start", command="site", target=a.url.split("?")[0], active=a.active)
+            return _finish(live.run(a.url, log, a.active, a.allow_private, a.max_pages, a.rate), a, log)
+        root = a.path.resolve()
+        if not root.exists():
+            print(f"cerberus: {a.path} does not exist", file=sys.stderr)
+            return 2
+        if a.ai_preview:
+            print(ai.preview(root, a.exclude))
+            return 0
+        if a.ai and importlib.util.find_spec("anthropic") is None:
+            print("cerberus: --ai needs the Claude SDK. Install it with: pip install 'cerberus-scanner[ai]'", file=sys.stderr)
+            return 2
+        log = audit.Audit()
+        log.log("run.start", command="scan", target=str(root), online=a.online, ai=a.ai, history=a.history)
+        res = code.run(root, a.exclude, a.online, a.history)
+        if a.ai:
+            print(f"Sending redacted source code to the Claude API ({a.model})...", file=sys.stderr)
+            extra = ai.run(root, a.exclude, log, a.model, max_tokens=a.max_tokens)
+            res.findings += extra.findings
+            res.notes += extra.notes
+            res.errors += extra.errors
+            res.sort()
+        return _finish(res, a, log)
+    except (scope.ScopeError, OSError) as e:
+        print(f"cerberus: {e}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        print("cerberus: stopped", file=sys.stderr)
+        return 2

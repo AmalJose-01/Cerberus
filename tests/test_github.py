@@ -130,7 +130,7 @@ def test_answer_is_parsed_and_only_get_is_used(monkeypatch):
     monkeypatch.setattr(github.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, b"", b"try again"))
     with pytest.raises(github.Failed):
         github._get("gh", "repos/a/b")
-    monkeypatch.setattr(github.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 4, b"", b"please run:  gh auth login"))
+    monkeypatch.setattr(github.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 4, b"", b"set the GH_TOKEN environment variable"))
     with pytest.raises(github.SignedOut):
         github._get("gh", "repos/a/b")
 

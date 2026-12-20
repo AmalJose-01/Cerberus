@@ -269,22 +269,6 @@ A security agent reads hostile input and holds powerful access, so these limits 
   lets their git config start programs.
 - **Audit log.** Each run writes a log to `~/.cerberus/audit`. `cerberus audit FILE` shows whether it was changed.
 
-## Compared with Strix
-
-[Strix](https://github.com/usestrix/strix) inspired this project. No Strix code is used. They do different jobs:
-
-| | Strix | Cerberus |
-|---|---|---|
-| Approach | AI agents that attack the app and prove exploits | Fixed checks, plus an optional AI reviewer that only reads |
-| Attack depth | **Much deeper**: browser, proxy, sqlmap, nuclei and more | Basic probes only |
-| Needs | Docker and a model API key | Python |
-| Scope | Set by the user; the agent's prompt calls it "not a ceiling" | Enforced in code, with proof of ownership |
-| Agent access | Shell with sudo inside a container | Four read-only tools |
-| Same result each run | No | Yes, without `--ai` |
-
-Based on Strix commit `352d8da` (December 2026). Cerberus is the safer tool to run often; Strix finds more when you need
-a real penetration test. Use both.
-
 ## Limits
 
 - Python is analysed by following data inside each function. Other languages use line patterns, which miss more.

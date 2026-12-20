@@ -55,7 +55,7 @@ def _get(gh: str, path: str) -> tuple[int, object]:
         raise Failed(f"gh could not start ({e.strerror})") from None
     head, _, body = p.stdout.decode("utf-8", "replace").replace("\r\n", "\n").partition("\n\n")
     m = re.match(r"HTTP/[\d.]+ (\d{3})", head)
-    if not m and b"gh auth login" in p.stderr:
+    if not m and p.returncode == 4:  # how gh says that nobody is signed in
         raise SignedOut("you are not signed in to GitHub")
     if not m:
         raise Failed("no answer from GitHub")

@@ -46,12 +46,12 @@ One table, most urgent first. This example is from a made-up project:
 
 **4 things to fix: 2 fix first, 1 fix soon, 1 when you have time.**
 
-| # | How serious | Problem | Where | How to fix |
+| # | How serious | Problem | Where | Solution |
 |---|---|---|---|---|
-| 1 | CRITICAL | **SQL query built by joining strings with user input**<br>An attacker could type database commands into your app to read, change or delete data. | `server/app.py:3` | Pass values as query parameters instead of putting them in the SQL text. |
-| 2 | HIGH | **Old package: flask 2.2.0**<br>It has 2 known security problems that attackers can look up. | `server/requirements.txt` | Update to 3.1.3 or newer. This is a big version change, so test your app afterwards. |
-| 3 | MEDIUM | **Third-party action can change without notice**<br>If the action's owner is hacked, the attacker's code runs in your workflow and can read its secrets. | `.github/workflows/deploy.yml:2` | Pin it to a full commit hash. |
-| 4 | LOW | **Login token kept in localStorage**<br>If a bad script ever gets into your page, it can copy the login token. Probably real, but check it. | `web/login.js:1` | Prefer an httpOnly cookie, which injected scripts cannot read. |
+| 1 | CRITICAL | **SQL query built by joining strings with user input**<br>An attacker could type database commands into your app to read, change or delete data. | `server/app.py:3` | 1. Take the value out of the SQL text.<br>2. Pass values as query parameters instead of putting them in the SQL text.<br>3. Test it by typing a single quote (') in that field. It should not cause an error. |
+| 2 | HIGH | **Old package: flask 2.2.0**<br>It has 2 known security problems that attackers can look up. | `server/requirements.txt` | 1. Update to 3.1.3 or newer.<br>2. This is a big version change, so read its upgrade notes and test your app. |
+| 3 | MEDIUM | **Third-party action can change without notice**<br>If the action's owner is hacked, the attacker's code runs in your workflow and can read its secrets. | `.github/workflows/deploy.yml:2` | 1. Open the action's page on GitHub and find the version you use.<br>2. Copy its full commit hash (40 characters).<br>3. Replace the version with it: uses: owner/action@HASH |
+| 4 | LOW | **Login token kept in localStorage**<br>If a bad script ever gets into your page, it can copy the login token. Probably real, but check it. | `web/login.js:1` | 1. Have the server send the token in a cookie with HttpOnly, Secure and SameSite.<br>2. Remove the localStorage lines.<br>3. Protect forms against requests from other sites (CSRF). |
 
 | How serious | What to do |
 |---|---|
@@ -60,8 +60,8 @@ One table, most urgent first. This example is from a made-up project:
 | LOW | Fix when you have time |
 | INFO | Good to know, usually nothing to do |
 
-Related findings are grouped, so ten problems in one package are one row. If there are commands that fix a problem, they
-are listed below the table. To save the table, add `--format md -o report.md`.
+Related findings are grouped, so ten problems in one package are one row. If a command fixes a
+problem, it is in the Solution column and listed again below the table, ready to copy. To save the table, add `--format md -o report.md`.
 
 Exit codes: `0` clean, `1` findings at or above `--fail-on` (default `high`), `2` could not run, `3` nothing at that
 level, but the scan was incomplete. Cerberus never reports an unfinished scan as clean.

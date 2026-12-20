@@ -38,6 +38,10 @@ def _places(i: simple.Item) -> str:
     return ", ".join(i.places[:4]) + (f" and {len(i.places) - 4} more" if len(i.places) > 4 else "")
 
 
+def _solution(i: simple.Item) -> list[str]:
+    return [f"{n}. {s}" for n, s in enumerate(i.steps, 1)] if len(i.steps) > 1 else i.steps
+
+
 def one(n: int, i: simple.Item, color: bool) -> str:
     def wrap(label: str, text: str) -> str:
         return textwrap.fill(text, 100, initial_indent=f"   {label:<13}", subsequent_indent=" " * 16, break_long_words=False, break_on_hyphens=False)
@@ -48,7 +52,8 @@ def one(n: int, i: simple.Item, color: bool) -> str:
         out.append(wrap("What it is:", i.why))
     if i.findings[0].head in {"code", "config", "ai", "live"} and i.severity != "info":
         out.append(f"   {'Found:':<13}{i.findings[0].evidence[:120]}")
-    out.append(wrap("What to do:", i.fix))
+    for k, line in enumerate(_solution(i)):
+        out.append(wrap("Solution:" if k == 0 else "", line))
     if i.command:
         out.append(f"   {'Run:':<13}{i.command}")
     if i.confidence != "high":
@@ -65,12 +70,13 @@ def summary(r: Result) -> list[str]:
     return [f"{total} thing{'s' if total > 1 else ''} to fix: " + ", ".join(f"{n} {name.lower()}" for name, n in todo) + "."]
 
 
-HEADS = ["#", "How serious", "Problem", "Where", "How to fix"]
+HEADS = ["#", "How serious", "Problem", "Where", "Solution"]
 DOUBT = {"high": "", "medium": " Probably real, but check it.", "low": " May be a false alarm."}
 
 
 def _rows(r: Result) -> list[tuple[simple.Item, list[str]]]:
-    return [(i, [str(n), i.severity.upper(), f"{i.title}\n{i.why}{DOUBT[i.confidence]}".strip(), "\n".join(i.places[:3]) + (f"\nand {len(i.places) - 3} more" if len(i.places) > 3 else ""), i.fix])
+    return [(i, [str(n), i.severity.upper(), f"{i.title}\n{i.why}{DOUBT[i.confidence]}".strip(), "\n".join(i.places[:3]) + (f"\nand {len(i.places) - 3} more" if len(i.places) > 3 else ""),
+                 "\n".join(_solution(i) + ([f"Run: {i.command}"] if i.command else []))])
             for _, part in simple.sections(r) for n, i in part]
 
 
@@ -89,7 +95,8 @@ def _wrap(cell: str, width: int) -> list[str]:
                     now = now[width:]
             out.append(now)
         else:
-            out += textwrap.wrap(line, width, break_on_hyphens=False) or [""]
+            step = "   " if line[:1].isdigit() and line[1:3] == ". " else ""
+            out += textwrap.wrap(line, width, break_on_hyphens=False, subsequent_indent=step) or [""]
     return out
 
 
@@ -97,7 +104,7 @@ def table(r: Result, color: bool, width: int) -> str:
     rows = _rows(r)
     width = max(80, min(width, 160))
     room = width - 16 - 3 - 11  # borders and the two fixed columns
-    sizes = [3, 11, room * 40 // 100, room * 25 // 100]
+    sizes = [3, 11, room * 33 // 100, room * 22 // 100]
     sizes.append(room - sizes[2] - sizes[3])
 
     def rule(left: str, mid: str, right: str) -> str:
@@ -183,9 +190,10 @@ def markdown(r: Result) -> str:
         out += ["> This scan is incomplete:", *[f"> - {text(e)}" for e in r.errors], ""]
     if r.findings:
         out += ["| " + " | ".join(HEADS) + " |", "|" + "---|" * len(HEADS)]
-        for i, (n, severity, _, _, fix) in _rows(r):
+        for i, (n, severity, *_) in _rows(r):
             spots = "<br>".join(code(p.replace("|", "/")) for p in i.places)
-            out.append(f"| {n} | {severity} | **{text(i.title)}**<br>{text(i.why)}{DOUBT[i.confidence]} | {spots} | {text(fix)} |")
+            fix = "<br>".join([*map(text, _solution(i)), *([f"Run: {code(i.command)}"] if i.command else [])])
+            out.append(f"| {n} | {severity} | **{text(i.title)}**<br>{text(i.why)}{DOUBT[i.confidence]} | {spots} | {fix} |")
         out.append("")
     if commands := _commands(r):
         out += ["## Commands to copy", "", "Run these from your project folder.", "", *[f"{n}. {code(c)}" for n, c in commands], ""]

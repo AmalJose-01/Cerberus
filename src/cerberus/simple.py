@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 from .model import Finding, Result
+from .secrets import TEST_PATH
 
 SECTIONS = [("FIX FIRST", {"critical", "high"}), ("FIX SOON", {"medium"}), ("WHEN YOU HAVE TIME", {"low"}), ("GOOD TO KNOW", {"info"})]
 SURE = {"high": "Yes, very likely real", "medium": "Probably real, but check it", "low": "Not sure, this may be a false alarm"}
@@ -73,6 +74,32 @@ WHY = {
     "malicious-package": "This package is known to be harmful. It may already have stolen passwords from this computer.",
 }
 
+# What to do, step by step. {fix} is the advice for that exact line. Rules not listed here show only that advice.
+STEPS = {
+    "secret": ["Check if the value is real. If it is only an example, change it to something like <your-password>.",
+               "If it is real, make a new one now and turn off the old one. Deleting the line is not enough.", "Keep the new one in a .env file that git ignores."],
+    "secret-in-history": ["Make a new key now and turn off the old one.", "Keep the new one in a .env file that git ignores.", "You do not need to rewrite git history once the old key is off."],
+    "secret-in-browser": ["Make a new key and turn off the old one.", "Use the new key only in server code.", "Let the browser ask your server, not the other service."],
+    "sql-injection": ["Take the value out of the SQL text.", "{fix}", "Test it by typing a single quote (') in that field. It should not cause an error."],
+    "sql-error": ["Find the query behind this page.", "{fix}", "Run this scan again."],
+    "nosql-injection": ["{fix}", "Reject anything that is not plain text or a number."],
+    "command-injection": ["{fix}", "Accept only values you expect, such as names from a fixed list."],
+    "ssrf": ["Make a list of the sites your server may contact.", "Refuse every other address.", "{fix}"],
+    "path-traversal": ["{fix}", "Refuse names that contain .. or start with /."],
+    "xss": ["Check if this text can come from a user.", "{fix}"],
+    "mass-assignment": ["List the fields a user may change.", "{fix}"],
+    "cors-any": ["{fix}", "Do not use * together with login cookies."],
+    "token-storage": ["Have the server send the token in a cookie with HttpOnly, Secure and SameSite.", "Remove the localStorage lines.", "Protect forms against requests from other sites (CSRF)."],
+    "cookie-flags": ["{fix}", "Log in again and check that it still works."],
+    "exposed-file": ["{fix}", "Open the address again. It should show \"not found\"."],
+    "ci-unpinned-action": ["Open the action's page on GitHub and find the version you use.", "Copy its full commit hash (40 characters).", "Replace the version with it: uses: owner/action@HASH"],
+    "ci-script-injection": ["Put the value in env: for that step.", "Use it in the command as \"$NAME\", with the quotes."],
+    "docker-root": ["Add a user in the Dockerfile: RUN useradd -m app", "Add this before the last command: USER app", "Build and run it again to check file access."],
+    "database-exposed": ["Change the port line to 127.0.0.1:PORT:PORT.", "Start the containers again."],
+    "rls-missing": ["Run: alter table NAME enable row level security;", "Add a policy so people see only their own rows.", "Log in as two users and check that each sees only their own data."],
+    "malicious-package": ["Remove the package now.", "Change every password and key used on this computer.", "Check your accounts for activity you do not know."],
+}
+
 
 @dataclass
 class Item:
@@ -84,10 +111,20 @@ class Item:
     findings: list[Finding] = field(default_factory=list)
     command: str = ""
     places: list[str] = field(default_factory=list)
+    steps: list[str] = field(default_factory=list)
 
 
 def where(f: Finding) -> str:
     return f"{f.path}:{f.line}" if f.line and f.head != "dependency" else f.path
+
+
+def _steps(found: list[Finding]) -> list[str]:
+    f = found[0]
+    if f.head == "code" and all(TEST_PATH.search(x.path) for x in found):
+        if f.rule == "secret":
+            return ["If it was made up for testing, there is nothing to do.", "If it is real, make a new one now and turn off the old one."]
+        return ["This is test code, so it is not urgent.", f.fix]
+    return [s.replace("{fix}", f.fix) for s in STEPS.get(f.rule, ["{fix}"])]
 
 
 def _version(v: str) -> tuple[int, ...]:
@@ -135,13 +172,13 @@ def _dependency(found: list[Finding]) -> Item:
     title = f"Old package: {f.package} {f.package_version}"
     why = f"It has {_problems(len(found))} that attackers can look up."
     if not version:
-        return Item(f.severity, title, why, "No fixed version is listed. Look for another package, or the maker's advice.", "high", found)
-    fix = f"Update to {version} or newer."
-    if _version(version)[:1] != _version(f.package_version)[:1]:
-        fix += " This is a big version change, so test your app afterwards."
+        return Item(f.severity, title, why, "No fixed version is listed.", "high", found,
+                    steps=["No fixed version is listed here. Check the maker's website for one.", "If there is none, change to another package."])
+    big = _version(version)[:1] != _version(f.package_version)[:1]
+    steps = [f"Update to {version} or newer.", "This is a big version change, so read its upgrade notes and test your app." if big else "Test your app."]
     if not complete:
-        fix += " Some of the problems have no fix yet."
-    return Item(f.severity, title, why, fix, "high", found, _command(f.path, f.package, version))
+        steps.append("Some of the problems have no fix yet, so check again later.")
+    return Item(f.severity, title, why, steps[0], "high", found, _command(f.path, f.package, version), steps=steps)
 
 
 def _indirect(path: str, found: list[Finding]) -> Item:
@@ -151,7 +188,7 @@ def _indirect(path: str, found: list[Finding]) -> Item:
     many = len(names) != 1
     return Item(found[0].severity, f"{len(names)} old background package{'s' if many else ''}",
                 f"Your other packages brought {'these' if many else 'this'} in: {shown}. Together: {_problems(len(found))}.",
-                "Run the fix command, then test your app. Also remove packages you do not use.", "high", found, _command(path), [path])
+                "Update them.", "high", found, _command(path), [path], ["Remove packages you do not use.", "Update the rest with your package manager's fix command.", "Test your app."])
 
 
 def items(r: Result) -> list[Item]:
@@ -169,13 +206,20 @@ def items(r: Result) -> list[Item]:
             hidden.append(f)
         else:
             groups.setdefault((f.rule, f.title, f.severity, f.fix, f.confidence), []).append(f)
-    out = [Item(g[0].severity, g[0].title, WHY.get(g[0].rule, ""), g[0].fix, g[0].confidence, g) for g in groups.values()]
+    out = []
+    for g in groups.values():
+        why, steps = WHY.get(g[0].rule, ""), _steps(g)
+        if g[0].rule == "ai-review" and " Fix: " in g[0].fix:
+            why, _, fix = g[0].fix.rpartition(" Fix: ")
+            steps = [fix]
+        out.append(Item(g[0].severity, g[0].title, why, g[0].fix, g[0].confidence, g, steps=steps))
     out += [_dependency(g) for g in packages.values()] + [_indirect(p, g) for p, g in indirect.items()]
     if hidden:
         paths = list(dict.fromkeys(f.path for f in hidden))
         out.append(Item("info", f"{len(hidden)} secrets are in files that git ignores", "This is the right place for them. They are not uploaded with your code.",
                         "Nothing to do. Never share these files.", "high", hidden, places=paths))
     for i in out:
+        i.steps = i.steps or [i.fix]
         i.places = i.places or list(dict.fromkeys(where(f) for f in i.findings))
     rank = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
     return sorted(out, key=lambda i: (rank[i.severity], i.findings[0].rule == "vulnerable-dependency", {"high": 0, "medium": 1, "low": 2}[i.confidence]))

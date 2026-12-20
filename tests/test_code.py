@@ -247,8 +247,8 @@ def test_packages_are_grouped_into_one_task():
 
 
 def test_no_fix_and_major_update():
-    assert "No fixed version" in simple.items(Result("x", [dep("xlsx", fixed=())]))[0].fix
-    assert "big version change" in simple.items(Result("x", [dep("a", fixed=("2.0.0",))]))[0].fix
+    assert "No fixed version" in simple.items(Result("x", [dep("xlsx", fixed=())]))[0].steps[0]
+    assert "big version change" in simple.items(Result("x", [dep("a", fixed=("2.0.0",))]))[0].steps[1]
 
 
 @pytest.mark.parametrize("bad", [dep("a; rm -rf ~"), dep("--global"), dep("a", fixed=("2.0.0;id",))])
@@ -277,9 +277,16 @@ def test_markdown_cells_cannot_break_the_table(project):
     assert row.replace("\\|", "").count("|") == 6 and "<img>" not in row.replace("\\<", "")
 
 
+def test_table_gives_the_solution_in_steps(project):
+    res = code.run(project({"a.py": "def f():\n    n = request.args['n']\n    db.execute(f'SELECT * FROM u WHERE n = {n}')\n"}), [])
+    res.findings.append(dep("axios"))
+    for text in (report.terminal(res, False), report.markdown(res)):
+        assert "Solution" in text and "1. Take the value out" in text and "{fix}" not in text and "npm install axios@1.2.5" in text
+
+
 def test_every_rule_has_a_plain_explanation():
     src = "".join(p.read_text() for p in Path(simple.__file__).parent.glob("*.py") if p.name != "simple.py")
-    assert [r for r in simple.WHY if f'"{r}"' not in src] == []
+    assert [r for r in simple.WHY | simple.STEPS if f'"{r}"' not in src] == []
 
 
 def test_test_code_and_ci_database_are_not_urgent(project):

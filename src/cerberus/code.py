@@ -6,13 +6,13 @@ import re
 import urllib.error
 from pathlib import Path
 
-from . import config, deps, files, patterns, pycode, secrets
+from . import config, deps, files, github, patterns, pycode, secrets
 from .model import Finding, Result
 
 IGNORE = re.compile(r"cerberus:\s*ignore\[([\w, -]+)\]")
 
 
-def run(root: Path, exclude: list[str], online: bool = False, history: bool = False) -> Result:
+def run(root: Path, exclude: list[str], online: bool = False, history: bool = False, settings: bool = True) -> Result:
     res = Result(str(root))
     base = root.parent if root.is_file() else root
     packages: dict[deps.Package, str] = {}
@@ -76,6 +76,8 @@ def run(root: Path, exclude: list[str], online: bool = False, history: bool = Fa
             res.notes.append(f"Checked {len(packages)} dependencies against osv.dev")
         except (OSError, ValueError, KeyError, urllib.error.URLError) as e:
             res.errors.append(f"Dependency lookup failed: {e}")
+        if settings:
+            github.check(base, res)
     elif packages:
         res.notes.append(f"{len(packages)} dependencies were not checked for known vulnerabilities (add --online)")
 

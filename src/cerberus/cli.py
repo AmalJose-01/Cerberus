@@ -40,7 +40,8 @@ def parser() -> argparse.ArgumentParser:
     s = sub.add_parser("scan", parents=[out], help="scan a project folder")
     s.add_argument("path", type=Path)
     s.add_argument("--exclude", action="append", default=[], metavar="GLOB", help="skip matching paths; may be repeated")
-    s.add_argument("--online", action="store_true", help="look up dependencies at osv.dev (sends package names and versions)")
+    s.add_argument("--online", action="store_true", help="check packages at osv.dev (sends names and versions) and, with your gh sign-in, the project's GitHub settings")
+    s.add_argument("--no-github", action="store_true", help="with --online, do not check GitHub settings")
     s.add_argument("--history", action="store_true", help="also look for secrets in old git commits")
     s.add_argument("--ai", action="store_true", help="let Claude review the code (sends source code, without secrets, to the Claude API)")
     s.add_argument("--ai-preview", action="store_true", help="show which files --ai could send, and stop")
@@ -60,7 +61,8 @@ def parser() -> argparse.ArgumentParser:
 
 
 def _finish(res: Result, a: argparse.Namespace, log: audit.Audit) -> int:
-    color = a.output is None and sys.stdout.isatty() and "NO_COLOR" not in os.environ
+    a.output = a.output.expanduser() if a.output else None
+    color = a.output is None and sys.stdout.isatty() and "NO_COLOR" not in os.environ and (os.name != "nt" or "WT_SESSION" in os.environ)
     stepping = a.step and a.format == "text" and a.output is None and sys.stdin.isatty()
     if a.format == "text":
         text = report.details(res, color) if a.details else report.terminal(res, color, shutil.get_terminal_size((120, 24)).columns)
@@ -94,19 +96,22 @@ def _finish(res: Result, a: argparse.Namespace, log: audit.Audit) -> int:
 def main(argv: list[str] | None = None) -> int:
     """Exit codes: 0 clean, 1 findings, 2 could not run, 3 nothing serious found but the scan is incomplete."""
     a = parser().parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):  # Windows may otherwise fail on the table's lines
+            stream.reconfigure(encoding="utf-8", errors="replace")
     try:
         if a.cmd == "proof":
             print(f"Create {scope.base(scope.origin(a.url))}{scope.PROOF_PATH} containing exactly:\n\n{scope.proof(a.url)}")
             return 0
         if a.cmd == "audit":
-            good, message = audit.verify(a.log)
+            good, message = audit.verify(a.log.expanduser())
             print(message)
             return 0 if good else 1
         if a.cmd == "site":
             log = audit.Audit()
             log.log("run.start", command="site", target=a.url.split("?")[0], active=a.active)
             return _finish(live.run(a.url, log, a.active, a.allow_private, a.max_pages, a.rate), a, log)
-        root = a.path.resolve()
+        root = a.path.expanduser().resolve()  # Windows does not expand ~ itself
         if not root.exists():
             print(f"cerberus: {a.path} does not exist", file=sys.stderr)
             return 2
@@ -114,11 +119,11 @@ def main(argv: list[str] | None = None) -> int:
             print(ai.preview(root, a.exclude))
             return 0
         if a.ai and importlib.util.find_spec("anthropic") is None:
-            print("cerberus: --ai needs the Claude SDK. In the Cerberus folder, run: pip install '.[ai]'", file=sys.stderr)
+            print("cerberus: --ai needs the Claude SDK. In the Cerberus folder, run: pip install \".[ai]\"", file=sys.stderr)
             return 2
         log = audit.Audit()
-        log.log("run.start", command="scan", target=str(root), online=a.online, ai=a.ai, history=a.history)
-        res = code.run(root, a.exclude, a.online, a.history)
+        log.log("run.start", command="scan", target=str(root), online=a.online, github=a.online and not a.no_github, ai=a.ai, history=a.history)
+        res = code.run(root, a.exclude, a.online, a.history, not a.no_github)
         if a.ai:
             print(f"Sending redacted source code to the Claude API ({a.model})...", file=sys.stderr)
             extra = ai.run(root, a.exclude, log, a.model, max_tokens=a.max_tokens)

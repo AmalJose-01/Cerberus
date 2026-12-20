@@ -1,3 +1,4 @@
+import os
 import re
 import sys
 from pathlib import Path
@@ -22,7 +23,7 @@ def many(n, **kw):
 def test_file_is_well_formed_private_and_never_overwritten(downloads):
     first, second = pdf.save(many(60)), pdf.save(many(1))
     assert first != second and first.parent == downloads and first.name.startswith("cerberus-my-app-")
-    assert first.stat().st_mode & 0o077 == 0
+    assert os.name == "nt" or first.stat().st_mode & 0o077 == 0
     data = first.read_bytes()
     assert int(re.search(rb"/Count (\d+)", data)[1]) > 3
     start = int(re.search(rb"startxref\n(\d+)", data)[1])

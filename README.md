@@ -3,23 +3,43 @@
 Cerberus checks your own code and websites for security problems. It shows them in one table, most urgent first, with
 simple steps to fix each one, and saves the table as a PDF in your Downloads folder.
 
-**New here? Follow steps 1 to 4.** They take a few minutes and need no account or API key.
+**New here? Follow steps 1 to 4.** They take a few minutes and need no account or API key. Steps 1 and 2 are different on
+Mac and Windows. After that, the commands are the same.
 
-## Step 1: Check that you have Python and Git
+## Step 1: Open a terminal and check Python and Git
 
-Open a terminal (on a Mac: press Cmd+Space, type `Terminal`, press Enter) and run:
+You need **Git** and **Python 3.11 or newer**.
+
+### Mac
+
+1. Press **Cmd + Space**, type `Terminal` and press **Enter**.
+2. Run these two lines. Each should show a version number.
 
 ```bash
 python3 --version
 git --version
 ```
 
-You need Python **3.11 or newer**. If it is missing or older, get it from [python.org](https://www.python.org/downloads/).
-These instructions are for Mac and Linux.
+Missing something? Get Python from [python.org](https://www.python.org/downloads/). For Git, run `xcode-select --install`.
+
+### Windows
+
+1. Press the **Windows key**, type `cmd` and open **Command Prompt**. Use this, not PowerShell.
+2. Run these two lines. Each should show a version number.
+
+```bat
+python --version
+git --version
+```
+
+Missing something? Get Python from [python.org](https://www.python.org/downloads/) and tick **Add python.exe to PATH** when
+you install it. Get Git from [git-scm.com](https://git-scm.com/downloads). Then open a new Command Prompt.
 
 ## Step 2: Install Cerberus (only once)
 
-Run these lines one at a time:
+Run the lines one at a time.
+
+### Mac
 
 ```bash
 git clone https://github.com/AmalJose-01/Cerberus.git
@@ -29,15 +49,25 @@ source .venv/bin/activate
 pip install .
 ```
 
-Check that it works:
+### Windows
 
-```bash
+```bat
+git clone https://github.com/AmalJose-01/Cerberus.git
+cd Cerberus
+python -m venv .venv
+.venv\Scripts\activate
+pip install .
+```
+
+### Check that it works (Mac and Windows)
+
+```
 cerberus --version
 ```
 
 It should show a version number, such as `0.1.0`.
 
-## Step 3: Scan your project
+## Step 3: Scan your project (Mac and Windows)
 
 Type this with a space at the end, but do not press Enter yet:
 
@@ -45,14 +75,19 @@ Type this with a space at the end, but do not press Enter yet:
 cerberus scan --online 
 ```
 
-Drag your project's folder from Finder into the terminal. Its path fills in by itself. Now press Enter. For example:
+Drag your project's folder from Finder (Mac) or File Explorer (Windows) into the terminal window. Its path fills in by
+itself. Now press Enter. You can also type the path yourself. `~` means your home folder, on Windows too:
 
-```bash
+```
 cerberus scan --online ~/Documents/my-app
 ```
 
-`--online` checks your packages for known security problems. It sends only their names and versions to
-[osv.dev](https://osv.dev), never your code. Cerberus does not change anything in your project.
+`--online` checks two more things:
+
+- **Your packages**, for known security problems. It sends only their names and versions to [osv.dev](https://osv.dev).
+- **The project's GitHub settings**, if it is on GitHub. This needs a [one-time setup](#check-github-settings).
+
+Your code is never sent, and Cerberus does not change anything in your project or on GitHub.
 
 ## Step 4: Read the results and fix them
 
@@ -83,13 +118,47 @@ spots, so do not share it publicly or commit it.
 
 **Found a real password or key?** Replace it where you got it. Deleting it from the code is not enough.
 
+## Check GitHub settings
+
+Do this once. After that, `--online` checks the GitHub settings of every project you scan.
+
+1. Install GitHub's free tool, `gh`, from [cli.github.com](https://cli.github.com).
+2. Open a new terminal window and sign in:
+
+   ```
+   gh auth login
+   ```
+
+You must be an admin of the repository. Cerberus then checks:
+
+| What | Problem it looks for |
+|---|---|
+| Dependabot alerts | They are off, so nobody warns you about unsafe packages |
+| Secret scanning | It is off in a public repository, or it found passwords or keys |
+| Main branch | It can be overwritten or deleted |
+| Workflows | They can change your code or approve pull requests |
+| People and deploy keys | Who and what can change your code |
+| Webhooks | They are sent without encryption or without a secret |
+| Self-hosted runners | Strangers could run commands on your computer |
+
+If something could not be checked, the notes under the table say so. To skip this part, add `--no-github`.
+
 ## Using it again later
 
-Each new terminal window needs these two lines first:
+Each new terminal window needs two lines first. If you put Cerberus in another folder, change the first line.
+
+**Mac**
 
 ```bash
-cd path/to/Cerberus
+cd ~/Cerberus
 source .venv/bin/activate
+```
+
+**Windows**
+
+```bat
+cd %USERPROFILE%\Cerberus
+.venv\Scripts\activate
 ```
 
 To get the newest version, also run `git pull` and then `pip install .`
@@ -98,56 +167,76 @@ To get the newest version, also run `git pull` and then `pip install .`
 
 | You see | What to do |
 |---|---|
-| `command not found: cerberus` | Run `source .venv/bin/activate` in the Cerberus folder. |
-| `command not found: python3` | Install Python (step 1). |
+| `command not found: cerberus` (Mac) | Run `source .venv/bin/activate` in the Cerberus folder. |
+| `'cerberus' is not recognized` (Windows) | Run `.venv\Scripts\activate` in the Cerberus folder. |
+| `command not found: python3` or `'python' is not recognized` | Install Python (step 1), then open a new terminal window. |
+| `running scripts is disabled on this system` (Windows) | You are in PowerShell. Use Command Prompt instead. |
 | `requires a different Python` | Your Python is older than 3.11. Install a newer one, delete the `.venv` folder and repeat step 2. |
 | `does not exist` | Check the folder path. If it has spaces, put it in quotes. |
+| `GitHub settings were NOT checked` | The reason is written next to it. Usually you need to run `gh auth login`. |
 | `INCOMPLETE` | Something could not be checked. The reason is written next to it. |
 | `The PDF could not be saved` | Allow your terminal to use the Downloads folder in your computer's privacy settings. |
 | A problem that is not real | Add a comment with `cerberus: ignore[rule-name]` on that line. `--details` shows the rule name. |
 
 ## More things it can do
 
+These commands are the same on Mac and Windows.
+
 **See one problem at a time**
 
-```bash
+```
 cerberus scan --online --step ~/Documents/my-app
 ```
 
 **Look for passwords in old git commits**
 
-```bash
+```
 cerberus scan --online --history ~/Documents/my-app
 ```
 
 **Check a running website.** Start your app, then use its address. `--active` also sends harmless test values, so use a
 test copy of your site.
 
-```bash
+```
 cerberus site http://localhost:3000 --active
 ```
 
 For a site on the internet, you must first prove that it is yours. This command shows a small text file to put on it:
 
-```bash
+```
 cerberus proof https://example.com
 ```
 
 **Ask Claude to review the code.** This finds logic problems, such as one user being able to see another user's data. It
 sends your source code to the Claude API, with recognised secrets removed, and **it costs money**.
 
-```bash
-pip install '.[ai]'
-ant auth login                                   # or set ANTHROPIC_API_KEY
-cerberus scan --ai-preview ~/Documents/my-app    # shows which files it could send
-cerberus scan --ai ~/Documents/my-app
-```
+1. In the Cerberus folder, add the AI part:
+
+   ```
+   pip install ".[ai]"
+   ```
+
+2. Sign in to the Claude API with `ant auth login`
+   ([how to install `ant`](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart)), or set the
+   `ANTHROPIC_API_KEY` environment variable.
+3. See which files it could send:
+
+   ```
+   cerberus scan --ai-preview ~/Documents/my-app
+   ```
+
+4. Start the review:
+
+   ```
+   cerberus scan --ai ~/Documents/my-app
+   ```
 
 **All options**
 
 | Option | What it does |
 |---|---|
-| `--online` | Checks packages for known problems |
+| `--online` | Checks packages for known problems, and the project's GitHub settings |
+| `--no-github` | With `--online`, skips the GitHub settings |
 | `--history` | Looks for secrets in old commits |
 | `--step` | Shows one problem at a time |
 | `--details` | Shows every single finding instead of the table |
@@ -166,6 +255,8 @@ A security agent reads hostile input and holds powerful access, so these limits 
 
 - **Scope.** Requests go only to the exact scheme, host and port you name. Redirects elsewhere are not followed. Cloud
   metadata addresses are always refused, and the checked IP address is the one used.
+- **GitHub.** Settings are read with your own `gh` sign-in, using only GET requests to github.com. Cerberus never reads or
+  stores the sign-in token.
 - **Ownership.** Any site that is not on your computer must serve a proof file first.
 - **No changes.** Only GET, HEAD and OPTIONS are sent, with a speed limit and a request limit. Links that look like
   logout or delete are skipped. A badly built site can still change data on a GET, so test a staging copy first.
@@ -202,7 +293,7 @@ a real penetration test. Use both.
 
 ## Run in GitHub Actions
 
-This shows the table on the workflow run's page. Pin the commit you have reviewed:
+GitHub settings are not checked here, because workflows have no admin sign-in. This shows the table on the workflow run's page. Pin the commit you have reviewed:
 
 ```yaml
 permissions:
@@ -219,7 +310,7 @@ If your repository has GitHub code scanning, `--format sarif -o cerberus.sarif` 
 ## Develop
 
 ```bash
-pip install -e '.[ai,dev]'
+pip install -e ".[ai,dev]"
 ruff check . && pytest
 ```
 

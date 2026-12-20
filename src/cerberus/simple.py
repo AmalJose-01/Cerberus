@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
 from dataclasses import dataclass, field
@@ -71,6 +72,19 @@ WHY = {
     "agent-exfiltration": "An AI tool that follows this could send your passwords to someone else.",
     "agent-no-approval": "A mistake or a trick could make the AI agent run a harmful command.",
     "hidden-text": "The code may do something different from what you see on screen.",
+    "github-access": "Each of these accounts can change your code. If one is hacked, so is your project.",
+    "github-dependabot-off": "GitHub will not warn you when a package you use becomes unsafe.",
+    "github-secret-alerts": "Anyone who can see the repository can copy them and use them.",
+    "github-secret-scanning-off": "GitHub will not warn you when a password or key is in your code.",
+    "github-push-protection-off": "A password can become public before you notice.",
+    "github-branch-plan": "A mistaken push can overwrite your main code.",
+    "github-branch-open": "A mistake or a hacked account could wipe out your main code.",
+    "github-workflow-write": "If one workflow step is hacked, the attacker can change your code.",
+    "github-workflow-approve": "A hacked workflow could approve its own harmful change.",
+    "github-deploy-key": "Anyone who gets a copy of the key can change your code.",
+    "github-hook-insecure": "Someone on the network could read or change what GitHub sends there.",
+    "github-hook-unsigned": "Anyone could send fake messages that look like they come from GitHub.",
+    "github-public-runner": "A stranger's pull request could run commands on that computer.",
     "malicious-package": "This package is known to be harmful. It may already have stolen passwords from this computer.",
 }
 
@@ -97,6 +111,12 @@ STEPS = {
     "docker-root": ["Add a user in the Dockerfile: RUN useradd -m app", "Add this before the last command: USER app", "Build and run it again to check file access."],
     "database-exposed": ["Change the port line to 127.0.0.1:PORT:PORT.", "Start the containers again."],
     "rls-missing": ["Run: alter table NAME enable row level security;", "Add a policy so people see only their own rows.", "Log in as two users and check that each sees only their own data."],
+    "github-dependabot-off": ["Open the page shown under Where.", "Next to \"Dependabot alerts\", click Enable. It is free."],
+    "github-secret-alerts": ["Open the page shown under Where to see them.", "{fix}", "Close each alert as revoked."],
+    "github-secret-scanning-off": ["Open the page shown under Where.", "Next to \"Secret Protection\", click Enable. It is free for public repositories."],
+    "github-push-protection-off": ["Open the page shown under Where.", "Next to \"Push protection\", click Enable."],
+    "github-branch-open": ["Open the page shown under Where and add a branch ruleset.", "Set it to Active and choose the default branch.", "Tick \"Restrict deletions\" and \"Block force pushes\", then save."],
+    "github-workflow-write": ["Open the page shown under Where.", "Under \"Workflow permissions\", choose the read-only option and save.", "If a workflow then fails, give only that one the permission it needs."],
     "malicious-package": ["Remove the package now.", "Change every password and key used on this computer.", "Check your accounts for activity you do not know."],
 }
 
@@ -152,7 +172,14 @@ def _command(path: str, package: str = "", version: str = "") -> str:
     p = PurePosixPath(path)
     if not re.fullmatch(r"(?:@?[\w.-]+(?:/[\w.-]+)?)?", package) or package.startswith("-") or not re.fullmatch(r"[\w.+-]*", version):
         return ""
-    folder = f"cd {shlex.quote(str(p.parent))} && " if str(p.parent) != "." else ""
+    place = str(p.parent)
+    if os.name == "nt":  # Command Prompt knows only double quotes
+        if not re.fullmatch(r"[\w./ -]+", place):
+            return ""
+        quoted = f'"{place}"' if " " in place else place
+    else:
+        quoted = shlex.quote(place)
+    folder = f"cd {quoted} && " if place != "." else ""
     if p.name == "package-lock.json":
         return folder + (f"npm install {package}@{version}" if package else "npm audit fix")
     if p.name == "yarn.lock" and package:

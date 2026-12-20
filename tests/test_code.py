@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -168,6 +169,7 @@ def test_gitignored_env_is_info_and_history_is_searched(project):
     assert [(f.rule, f.severity) for f in res.findings] == [("secret-in-history", "critical"), ("secret", "info")]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="uses a shell script")
 def test_hostile_git_config_is_not_run(project, tmp_path):
     root = project({".env": f"AWS={AWS}\n"})
     git(root, "init")
@@ -185,6 +187,7 @@ def test_hostile_git_config_is_not_run(project, tmp_path):
     assert not marker.exists()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need extra rights on Windows")
 def test_symlink_is_not_followed(project, tmp_path):
     (tmp_path / "outside.py").write_text(f'K = "{AWS}"')
     root = project({"a.py": "x = 1\n"})
@@ -256,6 +259,24 @@ def test_hostile_names_never_reach_a_command(bad):
     assert simple.items(Result("x", [bad]))[0].command == ""
 
 
+def test_windows_commands(monkeypatch):
+    monkeypatch.setattr(simple, "os", type("Windows", (), {"name": "nt"}))
+    commands = [simple.items(Result("x", [dep("a", path=p)]))[0].command for p in ("my app/package-lock.json", "web/package-lock.json", "x&calc/package-lock.json")]
+    assert commands == ['cd "my app" && npm install a@1.2.5', "cd web && npm install a@1.2.5", ""]
+
+
+def test_home_shortcut_and_old_windows_text_encoding(project, monkeypatch, capfdbinary):
+    root = project({"a.py": "eval(x)\n"})
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(root.parent))
+    old = open(os.dup(1), "w", encoding="cp1252")  # noqa: SIM115
+    monkeypatch.setattr("sys.stdout", old)
+    assert cli.main(["scan", f"~/{root.name}", "--fail-on", "never"]) == 0
+    old.close()
+    assert "┌".encode() in capfdbinary.readouterr().out
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows quotes differently")
 def test_hostile_folder_is_quoted():
     assert simple.items(Result("x", [dep("a", path="x; id/package-lock.json")]))[0].command.startswith("cd 'x; id' && ")
 
@@ -285,7 +306,7 @@ def test_table_gives_the_solution_in_steps(project):
 
 
 def test_every_rule_has_a_plain_explanation():
-    src = "".join(p.read_text() for p in Path(simple.__file__).parent.glob("*.py") if p.name != "simple.py")
+    src = "".join(p.read_text(encoding="utf-8") for p in Path(simple.__file__).parent.glob("*.py") if p.name != "simple.py")
     assert [r for r in simple.WHY | simple.STEPS if f'"{r}"' not in src] == []
 
 

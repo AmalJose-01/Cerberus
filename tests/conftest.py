@@ -15,7 +15,7 @@ def project(tmp_path):
         for name, text in files.items():
             p = root / name
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(text, encoding="utf-8")
+            p.write_text(text, encoding="utf-8", newline="\n")
         return root
 
     return write

@@ -40,8 +40,28 @@ cerberus scan . --ai                            # uses paid Claude API tokens
 For a site that is not on your computer, prove that you control it. `cerberus proof https://example.com` shows a small
 text file to publish there.
 
-The report is a table, most urgent first. Each row says what the problem is, where it is, how to fix it, and whether it
-may be a false alarm. Commands to copy are listed below the table. Related findings are grouped, so ten problems in one package are one task.
+## What you get
+
+One table, most urgent first. This example is from a made-up project:
+
+**4 things to fix: 2 fix first, 1 fix soon, 1 when you have time.**
+
+| # | How serious | Problem | Where | How to fix |
+|---|---|---|---|---|
+| 1 | CRITICAL | **SQL query built by joining strings with user input**<br>An attacker could type database commands into your app to read, change or delete data. | `server/app.py:3` | Pass values as query parameters instead of putting them in the SQL text. |
+| 2 | HIGH | **Old package: flask 2.2.0**<br>It has 2 known security problems that attackers can look up. | `server/requirements.txt` | Update to 3.1.3 or newer. This is a big version change, so test your app afterwards. |
+| 3 | MEDIUM | **Third-party action can change without notice**<br>If the action's owner is hacked, the attacker's code runs in your workflow and can read its secrets. | `.github/workflows/deploy.yml:2` | Pin it to a full commit hash. |
+| 4 | LOW | **Login token kept in localStorage**<br>If a bad script ever gets into your page, it can copy the login token. Probably real, but check it. | `web/login.js:1` | Prefer an httpOnly cookie, which injected scripts cannot read. |
+
+| How serious | What to do |
+|---|---|
+| CRITICAL, HIGH | Fix first |
+| MEDIUM | Fix soon |
+| LOW | Fix when you have time |
+| INFO | Good to know, usually nothing to do |
+
+Related findings are grouped, so ten problems in one package are one row. If there are commands that fix a problem, they
+are listed below the table. To save the table, add `--format md -o report.md`.
 
 Exit codes: `0` clean, `1` findings at or above `--fail-on` (default `high`), `2` could not run, `3` nothing at that
 level, but the scan was incomplete. Cerberus never reports an unfinished scan as clean.
@@ -90,21 +110,19 @@ a real penetration test. Use both.
 
 ## Run in GitHub Actions
 
-Cerberus writes SARIF, which GitHub shows under **Security > Code scanning**. Pin the commit you have reviewed:
+This shows the table on the workflow run's page. Pin the commit you have reviewed:
 
 ```yaml
 permissions:
   contents: read
-  security-events: write
 steps:
   - uses: actions/checkout@v4
   - run: pip install git+https://github.com/AmalJose-01/Cerberus.git@COMMIT_HASH
-  - run: cerberus scan . --online --format sarif -o cerberus.sarif
-  - uses: github/codeql-action/upload-sarif@v3
-    if: always()
-    with:
-      sarif_file: cerberus.sarif
+  - run: cerberus scan . --online --format md >> "$GITHUB_STEP_SUMMARY"
 ```
+
+If your repository has GitHub code scanning, `--format sarif -o cerberus.sarif` writes a file you can send to it with
+`github/codeql-action/upload-sarif`.
 
 ## Develop
 

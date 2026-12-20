@@ -1,48 +1,62 @@
 # Cerberus
 
-A security scanner with three heads, for code and websites you own.
+Cerberus checks your own code and websites for security problems. It shows them in one table, most urgent first, with
+simple steps to fix each one, and saves the table as a PDF in your Downloads folder.
 
-| Head | Command | What it does |
-|---|---|---|
-| Code | `cerberus scan .` | Finds leaked secrets, injection, unsafe settings, risky CI workflows and AI agent config |
-| Site | `cerberus site http://localhost:3000` | Checks headers, cookies, CORS, exposed files and keys in browser scripts |
-| AI | `cerberus scan . --ai` | Claude reads the code for logic problems, such as missing ownership checks |
+**New here? Follow steps 1 to 4.** They take a few minutes and need no account or API key.
 
-The code and site heads need only Python 3.11 or later: no Docker, no API key, no other packages.
+## Step 1: Check that you have Python and Git
 
-## Install
+Open a terminal (on a Mac: press Cmd+Space, type `Terminal`, press Enter) and run:
+
+```bash
+python3 --version
+git --version
+```
+
+You need Python **3.11 or newer**. If it is missing or older, get it from [python.org](https://www.python.org/downloads/).
+These instructions are for Mac and Linux.
+
+## Step 2: Install Cerberus (only once)
+
+Run these lines one at a time:
 
 ```bash
 git clone https://github.com/AmalJose-01/Cerberus.git
 cd Cerberus
-python3 -m venv .venv && source .venv/bin/activate
-pip install .            # or: pip install '.[ai]' for the AI head
+python3 -m venv .venv
+source .venv/bin/activate
+pip install .
 ```
 
-## Use
+Check that it works:
 
 ```bash
-cerberus scan ~/code/my-app                     # offline
-cerberus scan ~/code/my-app --online            # also look up dependencies at osv.dev
-cerberus scan ~/code/my-app --history           # also look for secrets in old commits
-cerberus scan ~/code/my-app --step              # show one problem at a time
-cerberus scan ~/code/my-app --details           # every raw finding
-cerberus scan . --format sarif -o cerberus.sarif   # also: json, md
-
-cerberus site http://localhost:3000             # look only
-cerberus site http://localhost:3000 --active    # also send harmless test values
-
-cerberus scan . --ai-preview                    # list the files the AI head could read
-ant auth login                                  # or set ANTHROPIC_API_KEY
-cerberus scan . --ai                            # uses paid Claude API tokens
+cerberus --version
 ```
 
-For a site that is not on your computer, prove that you control it. `cerberus proof https://example.com` shows a small
-text file to publish there.
+It should show a version number, such as `0.1.0`.
 
-## What you get
+## Step 3: Scan your project
 
-One table, most urgent first. This example is from a made-up project:
+Type this with a space at the end, but do not press Enter yet:
+
+```
+cerberus scan --online 
+```
+
+Drag your project's folder from Finder into the terminal. Its path fills in by itself. Now press Enter. For example:
+
+```bash
+cerberus scan --online ~/Documents/my-app
+```
+
+`--online` checks your packages for known security problems. It sends only their names and versions to
+[osv.dev](https://osv.dev), never your code. Cerberus does not change anything in your project.
+
+## Step 4: Read the results and fix them
+
+You get a table like this one, from a made-up project:
 
 **4 things to fix: 2 fix first, 1 fix soon, 1 when you have time.**
 
@@ -53,6 +67,10 @@ One table, most urgent first. This example is from a made-up project:
 | 3 | MEDIUM | **Third-party action can change without notice**<br>If the action's owner is hacked, the attacker's code runs in your workflow and can read its secrets. | `.github/workflows/deploy.yml:2` | 1. Open the action's page on GitHub and find the version you use.<br>2. Copy its full commit hash (40 characters).<br>3. Replace the version with it: uses: owner/action@HASH |
 | 4 | LOW | **Login token kept in localStorage**<br>If a bad script ever gets into your page, it can copy the login token. Probably real, but check it. | `web/login.js:1` | 1. Have the server send the token in a cookie with HttpOnly, Secure and SameSite.<br>2. Remove the localStorage lines.<br>3. Protect forms against requests from other sites (CSRF). |
 
+1. Start at row 1 and work down. Follow the steps in the **Solution** column.
+2. If there is a command to run, it is listed again under the table, ready to copy. Run it from your project's folder.
+3. Test your app, then scan again. Fixed problems disappear from the table.
+
 | How serious | What to do |
 |---|---|
 | CRITICAL, HIGH | Fix first |
@@ -60,13 +78,87 @@ One table, most urgent first. This example is from a made-up project:
 | LOW | Fix when you have time |
 | INFO | Good to know, usually nothing to do |
 
-Related findings are grouped, so ten problems in one package are one row. If a command fixes a
-problem, it is in the Solution column and listed again below the table, ready to copy. To save the table, add `--format md -o report.md`.
+**Where is the PDF?** In your Downloads folder, with a name like `cerberus-my-app-2026-12-20-1430.pdf`. It lists your weak
+spots, so do not share it publicly or commit it.
 
-Exit codes: `0` clean, `1` findings at or above `--fail-on` (default `high`), `2` could not run, `3` nothing at that
-level, but the scan was incomplete. Cerberus never reports an unfinished scan as clean.
+**Found a real password or key?** Replace it where you got it. Deleting it from the code is not enough.
 
-To accept a finding, put `cerberus: ignore[rule-name]` in a comment on that line. Reports count suppressed findings.
+## Using it again later
+
+Each new terminal window needs these two lines first:
+
+```bash
+cd path/to/Cerberus
+source .venv/bin/activate
+```
+
+To get the newest version, also run `git pull` and then `pip install .`
+
+## If something goes wrong
+
+| You see | What to do |
+|---|---|
+| `command not found: cerberus` | Run `source .venv/bin/activate` in the Cerberus folder. |
+| `command not found: python3` | Install Python (step 1). |
+| `requires a different Python` | Your Python is older than 3.11. Install a newer one, delete the `.venv` folder and repeat step 2. |
+| `does not exist` | Check the folder path. If it has spaces, put it in quotes. |
+| `INCOMPLETE` | Something could not be checked. The reason is written next to it. |
+| `The PDF could not be saved` | Allow your terminal to use the Downloads folder in your computer's privacy settings. |
+| A problem that is not real | Add a comment with `cerberus: ignore[rule-name]` on that line. `--details` shows the rule name. |
+
+## More things it can do
+
+**See one problem at a time**
+
+```bash
+cerberus scan --online --step ~/Documents/my-app
+```
+
+**Look for passwords in old git commits**
+
+```bash
+cerberus scan --online --history ~/Documents/my-app
+```
+
+**Check a running website.** Start your app, then use its address. `--active` also sends harmless test values, so use a
+test copy of your site.
+
+```bash
+cerberus site http://localhost:3000 --active
+```
+
+For a site on the internet, you must first prove that it is yours. This command shows a small text file to put on it:
+
+```bash
+cerberus proof https://example.com
+```
+
+**Ask Claude to review the code.** This finds logic problems, such as one user being able to see another user's data. It
+sends your source code to the Claude API, with recognised secrets removed, and **it costs money**.
+
+```bash
+pip install '.[ai]'
+ant auth login                                   # or set ANTHROPIC_API_KEY
+cerberus scan --ai-preview ~/Documents/my-app    # shows which files it could send
+cerberus scan --ai ~/Documents/my-app
+```
+
+**All options**
+
+| Option | What it does |
+|---|---|
+| `--online` | Checks packages for known problems |
+| `--history` | Looks for secrets in old commits |
+| `--step` | Shows one problem at a time |
+| `--details` | Shows every single finding instead of the table |
+| `--exclude "docs/*"` | Skips matching files; can be used more than once |
+| `--no-pdf` | Does not save the PDF |
+| `--pdf` | Saves the PDF even when run from a script |
+| `--format md -o report.md` | Saves the table as a file; also `json` and `sarif` |
+| `--fail-on medium` | Sets when the exit code is 1 (default `high`) |
+
+Exit codes, for scripts: `0` clean, `1` problems at or above `--fail-on`, `2` could not run, `3` nothing that serious, but
+the scan was incomplete.
 
 ## Guardrails
 

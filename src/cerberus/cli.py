@@ -9,7 +9,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import __version__, ai, audit, code, live, report, scope
+from . import __version__, ai, audit, code, live, pdf, report, scope
 from .model import SEVERITIES, Result
 
 
@@ -33,6 +33,8 @@ def parser() -> argparse.ArgumentParser:
     look.add_argument("--step", action="store_true", help="show one problem at a time")
     look.add_argument("--details", action="store_true", help="show every raw finding instead of the table")
     out.add_argument("-o", "--output", type=Path, help="write the report to this file")
+    out.add_argument("--pdf", action=argparse.BooleanOptionalAction, default=None,
+                     help="save a PDF in your Downloads folder (done by itself when you run Cerberus in a terminal)")
     out.add_argument("--fail-on", choices=[*SEVERITIES, "never"], default="high", help="exit with code 1 at this severity or above (default: high)")
 
     s = sub.add_parser("scan", parents=[out], help="scan a project folder")
@@ -76,6 +78,12 @@ def _finish(res: Result, a: argparse.Namespace, log: audit.Audit) -> int:
             print(f"  INCOMPLETE: {e}", file=sys.stderr)
     else:
         print(text)
+    shown = a.format == "text" and a.output is None and sys.stdout.isatty() and "CI" not in os.environ
+    if a.pdf or (a.pdf is None and shown):
+        try:
+            print(f"PDF saved: {pdf.save(res)}", file=sys.stderr)
+        except OSError as e:
+            print(f"The PDF could not be saved in your Downloads folder: {e}", file=sys.stderr)
     log.log("run.end", findings=len(res.findings), errors=len(res.errors))
     print(f"Audit log: {log.path}", file=sys.stderr)
     if a.fail_on != "never" and any(f.rank >= SEVERITIES.index(a.fail_on) for f in res.findings):
@@ -106,7 +114,7 @@ def main(argv: list[str] | None = None) -> int:
             print(ai.preview(root, a.exclude))
             return 0
         if a.ai and importlib.util.find_spec("anthropic") is None:
-            print("cerberus: --ai needs the Claude SDK. Install it with: pip install 'cerberus-scanner[ai]'", file=sys.stderr)
+            print("cerberus: --ai needs the Claude SDK. In the Cerberus folder, run: pip install '.[ai]'", file=sys.stderr)
             return 2
         log = audit.Audit()
         log.log("run.start", command="scan", target=str(root), online=a.online, ai=a.ai, history=a.history)

@@ -247,7 +247,7 @@ def test_packages_are_grouped_into_one_task():
 
 
 def test_no_fix_and_major_update():
-    assert "No fixed version" in simple.items(Result("x", [dep("xlsx", fixed=())]))[0].steps[0]
+    assert "No fixed version" in simple.items(Result("x", [dep("other", fixed=())]))[0].steps[0]
     assert "big version change" in simple.items(Result("x", [dep("a", fixed=("2.0.0",))]))[0].steps[1]
 
 
@@ -298,3 +298,13 @@ def test_direct_packages():
     lock = json.dumps({"packages": {"": {"dependencies": {"a": "1"}, "devDependencies": {"b": "1"}}, "node_modules/a": {"version": "1.0.0", "dependencies": {"c": "1"}},
                                     "node_modules/b": {"version": "2.0.0"}, "node_modules/a/node_modules/b": {"version": "1.0.0"}}})
     assert deps.direct("package-lock.json", lock) == {("a", "1.0.0"), ("b", "2.0.0")} and deps.direct("yarn.lock", "") is None
+
+
+def test_xlsx_from_the_makers_site_is_accepted(monkeypatch):
+    monkeypatch.setattr(deps, "_call", lambda url, body=None: {"results": [{"vulns": [{"id": x} for x in deps.FIXED_ELSEWHERE]}]} if body else {})
+    assert [len(deps.lookup({("npm", "xlsx", v): "package-lock.json"}, [])) for v in ("0.18.5", "0.20.1", "0.20.3")] == [2, 1, 0]
+    release = '{"dependencies": {"xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"}}'
+    assert config.scan("package.json", release) == []
+    assert rules(config.scan("package.json", release.replace("https:", "http:"))) == {"loose-dependency"}
+    assert rules(config.scan("package.json", '{"dependencies": {"a": "github:x/a"}}')) == {"git-dependency"}
+    assert "cdn.sheetjs.com" in simple.items(Result("x", [dep("xlsx", fixed=())]))[0].steps[0]

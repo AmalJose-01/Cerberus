@@ -171,6 +171,9 @@ def _dependency(found: list[Finding]) -> Item:
     version, complete = _target(found)
     title = f"Old package: {f.package} {f.package_version}"
     why = f"It has {_problems(len(found))} that attackers can look up."
+    if not version and f.package == "xlsx":
+        return Item(f.severity, title, why, "Install it from the maker's site.", "high", found,
+                    steps=["The fixed version is not on npm. Open https://cdn.sheetjs.com and follow the install steps there (0.20.2 or newer).", "Test reading a spreadsheet."])
     if not version:
         return Item(f.severity, title, why, "No fixed version is listed.", "high", found,
                     steps=["No fixed version is listed here. Check the maker's website for one.", "If there is none, change to another package."])

@@ -104,6 +104,8 @@ def _package_json(path: str, text: str) -> list[Finding]:
             if ver in {"*", "latest", "x"} or ver.startswith("http:"):
                 out.append(Finding("loose-dependency", f"Any version of {name} is accepted", "medium", path, _line(text, f'"{name}"'), f"{name}: {ver}",
                                    "Use a version range and commit the lockfile.", "CWE-1357", "config", "high"))
+            elif re.match(r"https:\S+\d+\.\d+\S*\.tgz$", ver):
+                continue  # a fixed release file; the lockfile records its hash
             elif re.match(r"(?:git|github:|https?:)", ver) and not re.search(r"#[0-9a-f]{40}$", ver):
                 out.append(Finding("git-dependency", f"{name} comes from an unpinned address", "medium", path, _line(text, f'"{name}"'), f"{name}: {ver}",
                                    "Pin it to a full commit hash.", "CWE-829", "config", "high"))

@@ -17,6 +17,8 @@ from .model import Finding
 Package = tuple[str, str, str]  # ecosystem, name, version
 API = "https://api.osv.dev/v1"
 MAX_DETAILS = 1500
+# Fixed only on the maker's own site, which the advisory says in its text but not in its version data.
+FIXED_ELSEWHERE = {"GHSA-4r6h-8v6p-xvw6": (0, 19, 3), "GHSA-5pgg-2g8v-p4x9": (0, 20, 2)}
 
 
 def parse(path: str, text: str) -> list[Package]:
@@ -94,6 +96,8 @@ def lookup(packages: dict[Package, str], notes: list[str], own: dict[str, set[tu
         eco, name, ver = pkg
         d = details.get(vid, {})
         if d.get("withdrawn"):
+            continue
+        if vid in FIXED_ELSEWHERE and tuple(int(x) for x in re.findall(r"\d+", ver)[:3]) >= FIXED_ELSEWHERE[vid]:
             continue
         names = {vid, *d.get("aliases", [])}
         if any((pkg, x) in seen for x in names):

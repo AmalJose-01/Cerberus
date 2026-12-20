@@ -6,3 +6,5 @@ dist/
 .ruff_cache/
 .env
 .DS_Store
+cerberus-*.pdf
+report.md

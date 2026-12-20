@@ -38,7 +38,7 @@ def _places(i: simple.Item) -> str:
     return ", ".join(i.places[:4]) + (f" and {len(i.places) - 4} more" if len(i.places) > 4 else "")
 
 
-def _solution(i: simple.Item) -> list[str]:
+def solution(i: simple.Item) -> list[str]:
     return [f"{n}. {s}" for n, s in enumerate(i.steps, 1)] if len(i.steps) > 1 else i.steps
 
 
@@ -52,7 +52,7 @@ def one(n: int, i: simple.Item, color: bool) -> str:
         out.append(wrap("What it is:", i.why))
     if i.findings[0].head in {"code", "config", "ai", "live"} and i.severity != "info":
         out.append(f"   {'Found:':<13}{i.findings[0].evidence[:120]}")
-    for k, line in enumerate(_solution(i)):
+    for k, line in enumerate(solution(i)):
         out.append(wrap("Solution:" if k == 0 else "", line))
     if i.command:
         out.append(f"   {'Run:':<13}{i.command}")
@@ -76,7 +76,7 @@ DOUBT = {"high": "", "medium": " Probably real, but check it.", "low": " May be 
 
 def _rows(r: Result) -> list[tuple[simple.Item, list[str]]]:
     return [(i, [str(n), i.severity.upper(), f"{i.title}\n{i.why}{DOUBT[i.confidence]}".strip(), "\n".join(i.places[:3]) + (f"\nand {len(i.places) - 3} more" if len(i.places) > 3 else ""),
-                 "\n".join(_solution(i) + ([f"Run: {i.command}"] if i.command else []))])
+                 "\n".join(solution(i) + ([f"Run: {i.command}"] if i.command else []))])
             for _, part in simple.sections(r) for n, i in part]
 
 
@@ -192,7 +192,7 @@ def markdown(r: Result) -> str:
         out += ["| " + " | ".join(HEADS) + " |", "|" + "---|" * len(HEADS)]
         for i, (n, severity, *_) in _rows(r):
             spots = "<br>".join(code(p.replace("|", "/")) for p in i.places)
-            fix = "<br>".join([*map(text, _solution(i)), *([f"Run: {code(i.command)}"] if i.command else [])])
+            fix = "<br>".join([*map(text, solution(i)), *([f"Run: {code(i.command)}"] if i.command else [])])
             out.append(f"| {n} | {severity} | **{text(i.title)}**<br>{text(i.why)}{DOUBT[i.confidence]} | {spots} | {fix} |")
         out.append("")
     if commands := _commands(r):
